@@ -264,15 +264,6 @@ def _configured_computer_labels(defined_computers):
     return labels
 
 
-def _selected_computer_labels(defined_computers, selected_grant):
-    """Return configured computer labels that match the selected grant."""
-    return {
-        computer_data.get("setup", {}).get("label", computer_name)
-        for computer_name, computer_data in defined_computers.items()
-        if selected_grant in computer_data.get("grants", [])
-    }
-
-
 def _computer_config_by_label(defined_computers):
     return {
         computer_data.get("setup", {}).get("label", computer_name): (
