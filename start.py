@@ -41,7 +41,7 @@ from empa_setup_utils.repo_utils import (
 from empa_setup_utils.selection import selected_ssh_config
 from empa_setup_utils.ssh_onboarding import TiguKeyPreparation
 
-__version__ = "v2025.0214"
+__version__ = "v2026.0215"
 
 PAGE_FLOW = """<style>
 .output_scroll:has(.empa-setup), .output_subarea:has(.empa-setup),
