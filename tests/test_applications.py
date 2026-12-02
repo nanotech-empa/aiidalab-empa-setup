@@ -379,13 +379,23 @@ def test_hidden_empty_archive_setting_does_not_override_a_verified_work_upload(
     assert command[command.index("--archive") + 1] == str(archive)
 
 
-def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
-    automatic_widget, discovery, monkeypatch, tmp_path
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_complete_localhost_inspection_with_and_without_vendor_access(
+    automatic_widget, discovery, monkeypatch, arch
 ):
-    _, _, _, install = discovery
-    install("orca")
-    install("surfaces")
-    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    _, _, packages, install = discovery
+    for app in (
+        "orca",
+        "surfaces",
+        "nanoribbons",
+        "qe",
+        "qe_postprocess",
+        "model",
+        "pythtb",
+    ):
+        install(app)
+    packages.update({"aiidalab-qe-pp": "2.5", "aiidalab-qe-vibroscopy": "1.3"})
+    monkeypatch.setattr("platform.machine", lambda: arch)
     monkeypatch.setattr(start, "check_repository", lambda **kw: (True, ""))
     monkeypatch.setattr(
         start, "unfinished_processes_for_computers", lambda *_: (False, "")
@@ -418,6 +428,7 @@ def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
         widget.catalog, widget.installed_applications, {"mac-localhost"}
     )
     licensed = {"local_orca", "local_orca_plot", "local_orca_2json"}
+    assert len(widget.installed_applications) == 9 and len(required) == 26
     assert set(plan["selection"]["codes"]) == required - licensed
     assert {
         "local_cp2k",
@@ -434,13 +445,10 @@ def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
     assert plan["acquire_orca"] and not plan["blocked"]
     assert "test-secret" not in str(plan) + str(widget.config)
     assert set(plan["selection"]["codes"]) == required
-    assert "cp2k-2026.2-linux-x86_64.json" in str(plan["tasks"])
-    assert (
-        widget.config["variables"]["local_orca_archive_name"]
-        == "orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz"
-    )
-    assert "openmpi-4.1.8-linux-x86_64.json" in str(plan["tasks"])
-    assert "aarch64" not in str(plan["tasks"])
+    assert f"cp2k-2026.2-linux-{arch}.json" in str(plan["tasks"])
+    archive_target = "x86-64" if arch == "x86_64" else "arm64"
+    assert archive_target in widget.config["variables"]["local_orca_archive_name"]
+    assert f"openmpi-4.1.8-linux-{arch}.json" in str(plan["tasks"])
     assert "tigu_module_orca" in applications.codes_for_applications(
         widget.config, ["orca"], ["tigu-modules"]
     )
