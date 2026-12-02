@@ -41,8 +41,14 @@ def repositories(tmp_path, monkeypatch):
     return source, checkout
 
 
-def test_switch_to_a_remote_branch_created_after_the_clone(repositories):
+@pytest.mark.parametrize("single_branch", [False, True])
+def test_switch_to_a_remote_branch_created_after_the_clone(repositories, single_branch):
     source, checkout = repositories
+    if single_branch:
+        git(
+            checkout, "config", "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        )
     git(source, "switch", "-c", "preview/new-code")
     (source / "config.yml").write_text("schema_version: 1\npreview: true\n")
     git(source, "commit", "-am", "Add preview configuration")
@@ -50,6 +56,11 @@ def test_switch_to_a_remote_branch_created_after_the_clone(repositories):
     assert repo_utils.switch_config_branch("preview/new-code") == (True, "")
     assert git(checkout, "branch", "--show-current") == "preview/new-code"
     assert (checkout / "config.yml").read_text().endswith("preview: true\n")
+    (source / "config.yml").write_text("schema_version: 1\npreview: updated\n")
+    git(source, "commit", "-am", "Update preview")
+    git(source, "push", "origin", "preview/new-code")
+    assert repo_utils.pull_latest_changes("preview/new-code")
+    assert git(checkout, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD")
 
 
 def test_dirty_checkout_is_preserved_when_selecting_another_branch(repositories):

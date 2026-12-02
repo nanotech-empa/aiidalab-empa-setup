@@ -149,7 +149,9 @@ def switch_config_branch(branch=BRANCH):
                 ["fetch", GIT_REMOTE, f"refs/heads/{branch}:refs/remotes/{GIT_REMOTE}/{branch}"],
                 cwd=GIT_REPO_PATH,
             )
-            _run_git(["switch", "-c", branch, "--track", f"{GIT_REMOTE}/{branch}"])
+            # A single-branch clone can fetch this ref without being able to
+            # track it. Subsequent inspections pull the selected branch explicitly.
+            _run_git(["switch", "-c", branch, f"refs/remotes/{GIT_REMOTE}/{branch}"])
             return True, ""
     except subprocess.CalledProcessError as error:
         return False, error.stderr.strip()
