@@ -45,4 +45,28 @@ jobs:
           TEST_NATIVE_ORCA_HELPERS: '1'
         run: |
           python -m pip install 'aiida-empa-orca @ git+https://github.com/nanotech-empa/aiidalab-orca.git@4d92f718aa3d51e055dbe593ab6444fe7322ecbc#subdirectory=backend'
-          python -m pytest -q -s tests/test_native_orca_helpers.py
+          python -m pytest -q -s tests/test_native_localhost.py -k both_localhost_codes
+      - name: Provision the native conda installer
+        if: matrix.aiidalab == '26.10.0'
+        run: |
+          case "$(uname -m)" in
+            aarch64) target=linux-aarch64; digest=3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c ;;
+            x86_64) target=linux-64; digest=701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          curl -fLsS --retry 3 -o micromamba "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-$target"
+          echo "$digest  micromamba" | sha256sum -c -
+          chmod +x micromamba
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Register CP2K twice and run the H2 CalcJob on two ranks
+        if: matrix.aiidalab == '26.10.0'
+        env:
+          AIIDA_PATH: ${{ runner.temp }}/native-cp2k-test-profile
+          EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          TEST_NATIVE_CP2K: '1'
+        run: |
+          python -m pip install 'aiida-cp2k==2.2.1'
+          python -m pytest -q -s tests/test_native_localhost.py -k registered_code_runs_h2
