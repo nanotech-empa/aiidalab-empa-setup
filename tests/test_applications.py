@@ -42,6 +42,7 @@ def test_paused_banner_reflects_the_actual_boolean_without_process_control(
 
 @pytest.fixture
 def discovery(tmp_path, monkeypatch):
+    monkeypatch.setattr("platform.machine", lambda: "aarch64")
     config = load_config_bundle(CATALOG)
     root = tmp_path / "apps"
     root.mkdir()
@@ -376,3 +377,51 @@ def test_hidden_empty_archive_setting_does_not_override_a_verified_work_upload(
     assert rendered["variables"]["local_orca_archive"] == str(archive)
     command = rendered["setup_tasks"]["local_orca_runtime"]["commands"][0]["arguments"]
     assert command[command.index("--archive") + 1] == str(archive)
+
+
+def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
+    automatic_widget, discovery, monkeypatch, tmp_path
+):
+    _, _, _, install = discovery
+    install("orca")
+    install("surfaces")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    monkeypatch.setattr(start, "check_repository", lambda **kw: (True, ""))
+    monkeypatch.setattr(
+        start, "unfinished_processes_for_computers", lambda *_: (False, "")
+    )
+    monkeypatch.setattr(control, "aiida_computers", lambda: (True, "", set(), set()))
+    monkeypatch.setattr(control, "aiida_codes", lambda: (True, "", set(), set()))
+    monkeypatch.setattr(control, "check_ssh_config", lambda *_: (True, "", []))
+    widget = automatic_widget
+    widget.check_for_all_updates(None)
+    plan = widget.updates_needed
+    assert "requirements changed" not in widget.update_message.value
+    assert {"local_orca", "local_orca_plot", "local_orca_2json"} <= plan[
+        "deferred"
+    ].keys()
+    assert "local_cp2k" in plan["deferred"]
+    assert plan["selection"]["codes"] == ["local_orca_dyson", "local_orca_tools"]
+    widget.orca_account.value = "fixture"
+    widget.orca_password.value = "test-secret"
+    assert "value" not in widget.orca_password.get_state()
+    widget.check_for_all_updates(None)
+    plan = widget.updates_needed
+    assert plan["acquire_orca"] and not plan["blocked"]
+    assert "test-secret" not in str(plan) + str(widget.config)
+    assert set(plan["selection"]["codes"]) == {
+        "local_orca",
+        "local_orca_plot",
+        "local_orca_2json",
+        "local_orca_dyson",
+        "local_orca_tools",
+    }
+    assert (
+        widget.config["variables"]["local_orca_archive_name"]
+        == "orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz"
+    )
+    assert "openmpi-4.1.8-linux-x86_64.json" in str(plan["tasks"])
+    assert "aarch64" not in str(plan["tasks"])
+    assert "tigu_module_orca" in applications.codes_for_applications(
+        widget.config, ["orca"], ["tigu-modules"]
+    )

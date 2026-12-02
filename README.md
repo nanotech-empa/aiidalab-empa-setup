@@ -100,9 +100,23 @@ without that explicit choice. UUIDs, provenance links and scientific records are
 retained. Computer replacement remains opt-in and is blocked if it would affect
 kept Codes. A changed app set or catalog invalidates the reviewed plan.
 
-For a new local ORCA installation, supply your licensed reviewed vendor archive
-through **Files → Work**, then inspect again. The app finds the exact archive by
-checksum; it never downloads or distributes ORCA. Technical recipe paths remain
+For local ORCA 6.1.1, select **Localhost**. If requested, enter your registered
+ORCA Forum account in Setup. Click **Inspect updates**, review the native
+plan, then click **Apply updates**. Setup downloads the selected archive to
+your private cache, verifies its SHA-256, installs its OpenMPI 4.1.8 runtime
+and registers ORCA, orbital plotting and JSON export in AiiDA. A matching
+archive already in **Files → Work** can also be reused. Without download
+access, Inspect lists the deferred ORCA executables and the other available
+codes. Tigu uses the licensed site module. Daint has no ORCA executable.
+
+An administrator with distribution rights for the target users can configure
+an HTTPS archive source in the notebook environment with
+`EMPA_ORCA_ARCHIVE_URL_X86_64` or `EMPA_ORCA_ARCHIVE_URL_AARCH64`. The endpoint
+must return the matching archive directly. Keep private links in deployment
+secrets. The default account channel is the
+[official ORCA Forum](https://orcaforum.kofo.mpg.de/).
+
+Technical recipe paths remain
 catalog-owned. CPU/memory limits and the meaningful Tigu username remain user
 settings. **Configuration source** is available in a collapsed section for preview
 review; opening the app uses the cached branch without fetching.

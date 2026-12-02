@@ -31,6 +31,7 @@ from empa_setup_utils.control import (
     setup_codes,
     setup_computers,
 )
+from empa_setup_utils.orca_download import LOGIN, REGISTER, DownloadError, download_archive, site_source
 from empa_setup_utils.readiness import code_runtimes
 from empa_setup_utils.repo_utils import (
     BRANCH,
@@ -39,6 +40,7 @@ from empa_setup_utils.repo_utils import (
     get_current_branch,
 )
 from empa_setup_utils.selection import selected_ssh_config
+from empa_setup_utils.session_password import SessionPassword
 from empa_setup_utils.ssh_onboarding import TiguKeyPreparation
 
 __version__ = "v2026.0215"
@@ -70,6 +72,12 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.updates_needed = {}
         self.installed_applications = {}
         self.applications_summary = ipw.HTML()
+        self.orca_account = ipw.Text(description="ORCA Forum user", style={"description_width": "initial"}, continuous_update=False)
+        self.orca_password = SessionPassword()
+        self.orca_help = ipw.HTML()
+        self.orca_access = ipw.VBox([self.orca_help, self.orca_account, self.orca_password])
+        self.orca_account.observe(self.invalidate_plan, names="value")
+        self.orca_password.observe(self.invalidate_plan, names="value")
         self.computer_choices = ipw.VBox()
         self.computer_checkboxes = {}
         self._updating_computer_choices = False
@@ -192,6 +200,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                     "<b>Where will you run your apps?</b><br>Required codes are selected automatically from installed apps. Unselected computers and existing calculations are kept."
                 ),
                 self.computer_choices,
+                self.orca_access,
                 self.account_selectors,
                 self.connection_help,
                 self.update_computer_definitions,
@@ -311,7 +320,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.deactivate_codes = {}
         self.unmanaged_choices.children = ()
 
-    def refresh_resource_choices(self, preserve=False):
+    def refresh_resource_choices(self, preserve=False, previous_defaults=None):
         self.install_local_runtimes.layout.display = (
             "" if self.deployment.value == "personal" else "none"
         )
@@ -321,7 +330,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
             key: widget.value for key, widget in self.account_widgets.items()
         }
         previous_settings = {
-            key: widget.value for key, widget in self.runtime_settings.items()
+            key: widget.value
+            for key, widget in self.runtime_settings.items()
+            if previous_defaults is None or widget.value != str(previous_defaults.get(key, ""))
         }
         grant_widget = self.config_widgets.get("grant") if self.config_widgets else None
         eligible = tuple(
@@ -419,8 +430,6 @@ class ConfigAiiDAlabApp(ipw.VBox):
             if titles else
             "<b>No supported scientific apps detected.</b><br>Install the apps you want to use; their code requirements will then be included automatically."
         )
-        if 'orca' in self.installed_applications:
-            self.applications_summary.value += '<br>Local ORCA requires your licensed vendor archive. If not already installed, upload the archive with <a href="/tree/work" target="_blank" rel="noopener">Files → Work</a>, then inspect again.'
 
     def on_computers_change(self, _):
         self.invalidate_plan()
@@ -441,6 +450,30 @@ class ConfigAiiDAlabApp(ipw.VBox):
             required = set()
             self.update_message.value = "Cannot prepare app requirements: " + escape(str(error))
         self.code_selection.value = tuple(key for key in options if key in required)
+        variables = self.catalog.get("variables", {})
+        local_orca = "local_orca" in self.code_selection.value
+        show_access = local_orca and not Path(variables.get("local_orca_root", "/")).exists()
+        self.orca_access.layout.display = "" if show_access else "none"
+        for field in (self.orca_account, self.orca_password):
+            field.layout.display = "none" if site_source() or not variables.get("local_orca_archive_name") else ""
+        if not show_access and self.orca_password.value:
+            self.orca_password.clear()
+        if show_access:
+            if not variables.get("local_orca_archive_name"):
+                self.orca_help.value = (
+                    'This catalog uses licensed ORCA archives from <a href="/tree/work" target="_blank" rel="noopener">Files → Work</a>. '
+                    "Select a catalog with native vendor downloads to let Setup acquire the program."
+                )
+            elif site_source():
+                self.orca_help.value = "Setup will download ORCA from this site's authorized source when you apply."
+            else:
+                self.orca_help.value = (
+                    f"<b>ORCA for Linux {escape(platform.machine())}</b><br>"
+                    f'<a href="{REGISTER}" target="_blank" rel="noopener">Register and accept the vendor licence</a> '
+                    f'or use your existing <a href="{LOGIN}" target="_blank" rel="noopener">ORCA Forum account</a>. '
+                    "Setup downloads the matching program on Apply and configures MPI and AiiDA. "
+                    "Leave the fields empty if you have already supplied the archive or want to configure the other codes first."
+                )
         self._updating_computer_choices = True
         try:
             for key, widget in self.computer_checkboxes.items():
@@ -522,6 +555,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             "branch": self.config_branch_widget.value,
             "deployment": self.deployment.value,
             "automatic_codes": True,
+            "orca_download_available": bool(site_source() or (self.orca_account.value and self.orca_password.value)),
             "install_local_runtimes": self.install_local_runtimes.value,
             "selected_computers": self.computer_selection.value,
             "computer_grants": {
@@ -627,7 +661,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.selectors.children = tuple(widgets.values())
         changed = old_catalog != self.catalog
         if changed:
-            self.refresh_resource_choices(preserve=bool(old_catalog))
+            self.refresh_resource_choices(preserve=bool(old_catalog), previous_defaults=old_catalog.get("variables", {}))
         for widget in old_widgets.values():
             widget.close()
         options = list(
@@ -731,6 +765,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         try:
             self._apply_configuration()
         finally:
+            self.orca_password.clear()
             self.check = True
             self.updates_needed = {}
 
@@ -788,6 +823,13 @@ class ConfigAiiDAlabApp(ipw.VBox):
             if images and not manage_uenv_images(images):
                 self.update_message.value = "❌ uenv mount check failed before installation. See diagnostics and inspect again."
                 return
+            if fresh.get("acquire_orca"):
+                self.subtitle.value = "<h3>Acquire the licensed ORCA runtime</h3>"
+                try:
+                    download_archive(self.config["variables"], self.orca_account.value, self.orca_password.value)
+                except (DownloadError, OSError) as error:
+                    self.update_message.value = "❌ ORCA download: " + escape(str(error))
+                    return
             if not execute_setup_tasks(fresh.get("tasks", []), self.config):
                 self.update_message.value = "❌ Supporting-file installation failed. Inspect again after resolving it."
                 return
@@ -824,9 +866,11 @@ class ConfigAiiDAlabApp(ipw.VBox):
                     "❌ Code setup failed. Inspect the current state before retrying."
                 )
                 return
+        deferred = fresh.get("deferred", {})
         self.update_message.value = (
             "✅ Selected configuration applied and login-host runtime checks passed. "
             "Run computer/code tests and a small scheduler job before production use."
+            + ("<br>⏸ Deferred on this platform: " + escape(", ".join(deferred)) if deferred else "")
         )
         self.subtitle.value = ""
 

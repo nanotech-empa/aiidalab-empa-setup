@@ -32,6 +32,20 @@ def select_resources(config, grant, computers=None, codes=None):
         automatic = codes_for_applications(
             config, config["_installed_applications"], computers
         )
+        eligible_codes = {
+            key for key in automatic
+            if config.get("_deployment", "hosted") in config["codes"][key].get("deployments", ["hosted", "personal"])
+        }
+        unsupported = {
+            key for key in eligible_codes
+            if platform.machine() not in config["codes"][key].get("architectures", [platform.machine()])
+        }
+        if unsupported and platform.machine() not in config.get("localhost_platforms", {}):
+            raise ValueError(
+                f"The catalog has no matching native runtime plan for {platform.machine()}: "
+                + ", ".join(sorted(unsupported)) + ". Select a compatible catalog or computer."
+            )
+        automatic = eligible_codes - unsupported
         if codes is not None and set(codes) != automatic:
             raise ValueError("Installed apps or their code requirements changed. Inspect again.")
         codes = automatic

@@ -18,9 +18,9 @@ or affected active calculation invalidates Apply.
 Local QE programs belong to the official Quantum ESPRESSO app. Install that app
 and complete its localhost code setup if wanted. EMPA setup preserves those Codes
 and does not patch the official app. QE-PP still requires PythonJob/Python Codes.
-For ORCA, upload the licensed vendor archive using Files → Work before inspection;
-the exact expected archive is recognized by checksum. ORCA is never downloaded
-or redistributed. Tigu is the single module-based target, including PythTB;
+For local ORCA, the user signs in to their ORCA Forum account in Setup or uses
+the distribution channel configured for their site. Apply fetches and checks
+the selected native archive and MPI runtime. Tigu is the single module-based target, including PythTB;
 Daint uses the maintained uenvs and excludes ORCA executables, Gaussian and PythTB.
 
 Use the merged default branches of this app and its paired catalog for the
@@ -193,8 +193,9 @@ XPS research branches are outside this installation.
    is opt-in; unknown Codes default to Keep. Apply only after deliberate review.
 5. Verify real scoped installation, native checks and registration independently.
    Add further apps and repeat Inspect; shared helpers must not be duplicated.
-6. For ORCA, upload your licensed matching Linux ARM64 archive using Files → Work.
-   Its checksum is verified before use; the archive is never downloaded/redistributed.
+6. For ORCA, verify that the plan matches the container architecture. Apply using
+   authorized download access. Check the vendor SHA-256, MPI probe, and the three
+   AiiDA Codes. Reinspect and verify that a second Apply preserves their UUIDs.
 
 The [runtime installation guide](https://github.com/nanotech-empa/aiidalab-alps-files/blob/main/docs/runtime-installation.md)
 lists exact recipes, internal paths, prerequisites and verification limits. Paths
