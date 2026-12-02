@@ -39,8 +39,16 @@ is no background configuration polling. **Inspect updates** first synchronizes t
 selected ALPS branch, preserves compatible choices and builds a plan from that
 revision. A failed sync stops inspection. **Apply updates** uses the inspected
 revision without fetching; if another session changes the local Git revision,
-reinspection is required. On a new instance, the first Inspect click downloads
-the catalog, after which the user chooses resources and inspects again.
+reinspection is required. On a new instance, **Recommended for this Setup** selects the tested catalog
+revision. Inspect downloads it and proposes codes for the installed apps. The
+panel displays the Setup revision and the catalog revision. An existing custom
+catalog branch remains selectable.
+
+For localhost, leave the ORCA account fields empty to configure the independent
+programs. Apply installs the SKEAF calculation plugins when the selected apps
+need them. During an additive localhost setup, each executable that passes its
+checks can be registered even if another installer fails. The summary identifies
+deferred codes and the reason for each group.
 
 Each selected remote computer has an expandable SSH-help section. ALPS explains
 MFA CSCS installation and certificate renewal. Tigu explains how the existing

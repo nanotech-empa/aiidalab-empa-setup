@@ -144,7 +144,7 @@ instance terminal, install the setup directly from its merged branch:
 aiidalab install aiidalab-empa-setup@git+https://github.com/nanotech-empa/aiidalab-empa-setup@main
 ```
 
-Open **AiiDAlab Config App**, keep Configuration source on `main`, and use
+Open **AiiDAlab Config App**, keep **Recommended for this Setup** under Configuration source, and use
 **Inspect updates** to download the paired catalog. No private working-directory
 snapshot is needed.
 

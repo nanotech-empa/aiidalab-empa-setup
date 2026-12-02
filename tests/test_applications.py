@@ -417,9 +417,14 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
         if group == "aiida.calculations"
         else [],
     )
+    # The fresh Docker reported in issue 12 has every expected backend except SKEAF.
+    plugins.difference_update({"skeaf.skeaf", "skeaf.wan2skeaf"})
+    monkeypatch.setattr(control, "get_local_commit", lambda: "paired-catalog")
     widget = automatic_widget
-    widget.check_for_all_updates(None)
+    widget.check_button.click()
     plan = widget.updates_needed
+    assert plan["install_skeaf"] == ["local_skeaf", "local_wan2skeaf"]
+    assert not plan["blocked"] and not widget.start_button.disabled
     assert "requirements changed" not in widget.update_message.value
     assert {"local_orca", "local_orca_plot", "local_orca_2json"} <= plan[
         "deferred"
@@ -452,3 +457,35 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     assert "tigu_module_orca" in applications.codes_for_applications(
         widget.config, ["orca"], ["tigu-modules"]
     )
+
+    # Simulate independent failures during Apply, including a failed ORCA login.
+    def denied(*args):
+        raise start.DownloadError("Login refused")
+
+    monkeypatch.setattr(start, "download_archive", denied)
+    monkeypatch.setattr(start, "install_skeaf_plugins", lambda: False)
+    ran = []
+    def run_tasks(tasks, config):
+        ran.append(tasks[0]["name"])
+        return tasks[0]["name"] != "local_julia_runtime"
+    monkeypatch.setattr(start, "execute_setup_tasks", run_tasks)
+    monkeypatch.setattr(start, "manage_uenv_images", lambda items: True)
+    monkeypatch.setattr(start, "setup_computers", lambda *args: True)
+    registered = set()
+    def register(updates, config):
+        registered.update(item["code_key"] for item in updates.values())
+        return True, []
+    monkeypatch.setattr(start, "setup_codes", register)
+    widget.start_button.click()
+    assert "Login refused" in widget.update_message.value
+    assert "SKEAF plugin installation failed" in widget.update_message.value
+    assert "local_itensor_project" not in ran and "local_orca_runtime" not in ran
+    assert registered == required - licensed - {
+        "local_skeaf", "local_wan2skeaf", "local_itensor_gs", "local_itensor_segment"
+    }
+    # A future plugin without an installer affects only its own registration.
+    plugins.discard(widget.config["codes"]["local_pythtb"]["default_calc_job_plugin"])
+    widget.check_button.click()
+    assert "local_pythtb" in widget.updates_needed["deferred"]
+    assert "local_pythtb" not in widget.updates_needed["selection"]["codes"]
+    assert not widget.start_button.disabled

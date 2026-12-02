@@ -155,3 +155,64 @@ def test_cp2k_registered_code_runs_h2_on_two_ranks(
         report["energy"],
         report["energy_units"],
     )
+
+
+@pytest.mark.skipif(os.getenv("TEST_NATIVE_SKEAF_WIDGET") != "1", reason="requires native downloads")
+def test_fresh_widget_installs_missing_plugins_and_registers_executables(
+    aiida_profile_clean, tmp_path, monkeypatch,
+):
+    import start
+    from empa_setup_utils import repo_utils
+    from empa_setup_utils.calcjob_plugins import SKEAF_PLUGINS
+    from empa_setup_utils.configuration import load_config_bundle
+
+    keys = ["local_skeaf", "local_wan2skeaf", "local_orca_tools", "local_orca_dyson"]
+    checkout = tmp_path / "catalog"
+    app = tmp_path / "apps" / "fixture"
+    app.mkdir(parents=True)
+    (app / "start.py").touch()
+    monkeypatch.setattr("aiidalab.config.AIIDALAB_APPS", app.parent)
+    monkeypatch.setattr(repo_utils, "GIT_REPO_PATH", checkout)
+    monkeypatch.setattr(control, "GIT_REPO_PATH", checkout)
+    monkeypatch.setattr(control, "config_path", tmp_path / "ssh")
+    monkeypatch.setattr(start, "config_path", tmp_path / "ssh")
+    monkeypatch.setattr(start, "configuration_file", checkout / "config.yml")
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+
+    def test_bundle(path):
+        data = load_config_bundle(path)
+        data["applications"] = {"fixture": {"title": "Test app", "app_ids": ["fixture"], "codes": keys}}
+        data["variables"].update(
+            local_python=sys.executable, local_orca_helpers_prefix=str(tmp_path / "helpers"),
+            local_wan2skeaf_prefix=str(tmp_path / "converter"), local_support_prefix=str(tmp_path / "support"),
+        )
+        data["computers"]["mac-localhost"]["setup"]["work_dir"] = str(tmp_path / "jobs")
+        return data
+
+    monkeypatch.setattr(start, "load_config_bundle", test_bundle)
+    monkeypatch.setattr(control, "load_config_bundle", test_bundle)
+    assert SKEAF_PLUGINS.isdisjoint(ep.name for ep in control.entry_points(group="aiida.calculations"))
+    widget = start.ConfigAiiDAlabApp()
+    try:
+        assert not checkout.exists() and widget.config_branch_widget.value == repo_utils.PAIRED_SOURCE
+        ids = []
+        for attempt in range(2):
+            widget.check_button.click()
+            plan = widget.updates_needed
+            assert not widget.start_button.disabled, widget.update_message.value
+            assert set(plan["selection"]["codes"]) == set(keys)
+            assert plan.get("install_skeaf", []) == (["local_skeaf", "local_wan2skeaf"] if attempt == 0 else [])
+            widget.start_button.click()
+            assert "Selected configuration applied" in widget.update_message.value, widget.update_message.value
+            ids.append({})
+            for key in keys:
+                spec = widget.config["codes"][key]
+                code = orm.load_code(spec["label"] + "@localhost")
+                assert Path(code.filepath_executable).is_file()
+                assert os.access(code.filepath_executable, os.X_OK)
+                assert code.default_calc_job_plugin == spec["default_calc_job_plugin"]
+                ids[-1][key] = str(code.uuid)
+        assert ids[0] == ids[1]
+        print("Native widget registrations after two Apply clicks:", ids[1])
+    finally:
+        widget.close()

@@ -16,6 +16,7 @@ from .aiida_and_ssh_utils import (
     setup_aiida_code,
     setup_aiida_computer,
 )
+from .calcjob_plugins import SKEAF_PLUGINS
 from .configuration import load_config_bundle, resolve_variables
 from .applications import codes_for_applications, find_licensed_orca_archive, prepare_applications
 from .orca_download import cache_path
@@ -26,6 +27,8 @@ from .readiness import (
 from .repo_utils import (
     BRANCH,
     GIT_REPO_PATH,
+    PAIRED_SOURCE,
+    checkout_paired_catalog,
     clone_repository,
     config_path,
     configuration_file,
@@ -48,12 +51,15 @@ def check_repository(branch=BRANCH):
             "<b style='color:orange;'>⚠️ Repository updated. "
             "Review the inspected changes before applying.</b>"
         )
-        if not clone_repository(branch=branch):
+        if not clone_repository(branch=BRANCH if branch == PAIRED_SOURCE else branch):
             return (
                 False,
                 "<b style='color:red;'>❌ Failed to clone the repository. "
                 "Please check your configuration.</b>",
             )
+
+    if branch == PAIRED_SOURCE:
+        return checkout_paired_catalog()
 
     branch_ok, branch_msg = switch_config_branch(branch)
     if not branch_ok:
@@ -331,6 +337,21 @@ def process_aiida_configuration(
                     else "This catalog requires the licensed ORCA archive in Files → Work."
                 )
             codes = codes - vendor_codes
+        installed_plugins = {ep.name for ep in entry_points(group="aiida.calculations")}
+        missing = {
+            key: config["codes"][key]["default_calc_job_plugin"]
+            for key in sorted(codes)
+            if config["codes"][key].get("default_calc_job_plugin")
+            and config["codes"][key]["default_calc_job_plugin"] not in installed_plugins
+        }
+        install_skeaf = []
+        if config.get("_automatic_codes"):
+            for key, plugin in missing.items():
+                if plugin in SKEAF_PLUGINS:
+                    install_skeaf.append(key)
+                else:
+                    deferred[key] = f"Missing AiiDA calculation plugin {plugin}."
+            codes = codes - deferred.keys()
         tasks = installation_tasks(config, computers, codes)
     except (KeyError, TypeError, ValueError) as error:
         return False, f"❌ {escape(str(error))}<br>", {}
@@ -342,6 +363,8 @@ def process_aiida_configuration(
         "unmanaged": {"computers": [], "codes": {}},
         "blocked": [],
     }
+    if install_skeaf:
+        plan["install_skeaf"] = install_skeaf
     if config.get("_automatic_codes"):
         plan["applications"] = config["_installed_applications"]
         if config.get("_acquire_orca") and vendor_codes & codes:
@@ -454,11 +477,10 @@ def process_aiida_configuration(
             install=True,
         )
 
-    installed_plugins = {ep.name for ep in entry_points(group="aiida.calculations")}
     for key in sorted(codes):
         data = config["codes"][key]
         plugin = data.get("default_calc_job_plugin")
-        if plugin and plugin not in installed_plugins:
+        if key in missing and not config.get("_automatic_codes"):
             plan["blocked"].append(
                 f"Install the app/plugin providing {plugin} before configuring {key}."
             )
@@ -528,6 +550,8 @@ def process_aiida_configuration(
     else:
         for task in tasks:
             msg += f"⬜ Install supporting files: {escape(task['name'])}<br>"
+    if install_skeaf:
+        msg += "⬜ Install the aiida-skeaf calculation plugins required for SKEAF and wan2skeaf.<br>"
     if deferred:
         for reason in dict.fromkeys(deferred.values()):
             names = ", ".join(escape(key) for key, why in deferred.items() if why == reason)

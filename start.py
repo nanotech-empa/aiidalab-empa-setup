@@ -19,6 +19,7 @@ from empa_setup_utils.aiida_and_ssh_utils import (
     update_ssh_config,
 )
 from empa_setup_utils.applications import codes_for_applications, discover_applications
+from empa_setup_utils.calcjob_plugins import install_skeaf_plugins
 from empa_setup_utils.configuration import load_config_bundle
 from empa_setup_utils.connection_help import connection_guide, connection_help_html
 from empa_setup_utils.control import (
@@ -35,9 +36,13 @@ from empa_setup_utils.orca_download import LOGIN, REGISTER, DownloadError, downl
 from empa_setup_utils.readiness import code_runtimes
 from empa_setup_utils.repo_utils import (
     BRANCH,
+    PAIRED_REVISION,
+    PAIRED_SOURCE,
     available_config_branches,
     configuration_file,
     get_current_branch,
+    get_local_commit,
+    preferred_catalog_source,
 )
 from empa_setup_utils.selection import selected_ssh_config
 from empa_setup_utils.session_password import SessionPassword
@@ -60,7 +65,9 @@ PAGE_FLOW = """<style>
 
 class ConfigAiiDAlabApp(ipw.VBox):
     def __init__(self):
-        self.title = ipw.HTML("<h2>Config AiiDAlab Application</h2>")
+        revision = get_local_commit(Path(__file__).resolve().parent)
+        identity = f"Setup {revision[:8]}" if revision else f"Setup {__version__}"
+        self.title = ipw.HTML(f"<h2>Config AiiDAlab Application</h2><small>{escape(identity)}</small>")
 
         self.update_message = ipw.HTML("Nothing to report")
         self.update_old_workchains = ipw.HTML("")
@@ -137,7 +144,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.config_branch_widget = ipw.Dropdown(
             description="Config branch",
             options=branches,
-            value=cached_branch if cached_branch in branches else BRANCH,
+            value=preferred_catalog_source(branches, cached_branch),
             style={"description_width": "110px"},
             layout=ipw.Layout(width="430px"),
         )
@@ -246,6 +253,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
         """Read cached selectors; opening the app never contacts or updates Git."""
         file_path = file_path or configuration_file
         self.configuration_file = Path(file_path)
+        if branch == PAIRED_SOURCE and get_local_commit() != PAIRED_REVISION:
+            self.update_message.value = "Click Inspect updates to load the recommended catalog."
+            return None
         try:
             data = load_config_bundle(file_path)
         except FileNotFoundError:
@@ -823,19 +833,47 @@ class ConfigAiiDAlabApp(ipw.VBox):
             if images and not manage_uenv_images(images):
                 self.update_message.value = "❌ uenv mount check failed before installation. See diagnostics and inspect again."
                 return
+            # A failed prerequisite can be deferred on an additive localhost install.
+            # Changes to existing resources must still pass the entire reviewed plan.
+            independent = bool(self.config.get("_automatic_codes") and computers) and all(
+                self.config["computers"][key]["setup"]["transport"] == "core.local"
+                for key in computers
+            ) and not any(
+                update.get("hide") or update.get("rename")
+                for section in ("computers", "codes")
+                for update in fresh.get(section, {}).values()
+            )
+            failed = {}
+            if fresh.get("install_skeaf") and not install_skeaf_plugins():
+                failed.update(dict.fromkeys(fresh["install_skeaf"], "SKEAF plugin installation failed."))
             if fresh.get("acquire_orca"):
                 self.subtitle.value = "<h3>Acquire the licensed ORCA runtime</h3>"
                 try:
                     download_archive(self.config["variables"], self.orca_account.value, self.orca_password.value)
                 except (DownloadError, OSError) as error:
-                    self.update_message.value = "❌ ORCA download: " + escape(str(error))
+                    reason = f"ORCA download failed: {error}"
+                    vendor = self.config["setup_tasks"]["local_orca_runtime"]["codes"]
+                    failed.update(dict.fromkeys(set(vendor) & set(chosen["codes"]), reason))
+            if failed and not independent:
+                self.update_message.value = "❌ " + escape(" ".join(dict.fromkeys(failed.values())))
+                return
+            self.subtitle.value = "<h3>Install and check selected runtimes</h3>"
+            if independent:
+                for task in fresh.get("tasks", []):
+                    keys = (set(task.get("codes") or chosen["codes"]) & set(chosen["codes"])) - failed.keys()
+                    if keys and not execute_setup_tasks([task], self.config):
+                        failed.update(dict.fromkeys(keys, f"Installer {task['name']} failed. See the log."))
+                for item in requirements:
+                    key = item["code_key"]
+                    if key not in failed and not manage_uenv_images([item]):
+                        failed[key] = "Executable or runtime check failed. See the log."
+            else:
+                if not execute_setup_tasks(fresh.get("tasks", []), self.config):
+                    self.update_message.value = "❌ Supporting-file installation failed. Inspect again after resolving it."
                     return
-            if not execute_setup_tasks(fresh.get("tasks", []), self.config):
-                self.update_message.value = "❌ Supporting-file installation failed. Inspect again after resolving it."
-                return
-            if not manage_uenv_images(requirements):
-                self.update_message.value = "❌ Runtime check failed. AiiDA registrations have not been changed. See diagnostics and inspect again."
-                return
+                if not manage_uenv_images(requirements):
+                    self.update_message.value = "❌ Runtime check failed. AiiDA registrations have not been changed. See diagnostics and inspect again."
+                    return
             if "setup_tasks" not in self.config and not execute_custom_commands(
                 self.config
             ):
@@ -860,18 +898,25 @@ class ConfigAiiDAlabApp(ipw.VBox):
             ):
                 self.update_message.value = "❌ Computer setup failed. Inspect the current state before retrying."
                 return
-            ok, _ = setup_codes(fresh.get("codes", {}), self.config)
-            if not ok:
-                self.update_message.value = (
-                    "❌ Code setup failed. Inspect the current state before retrying."
-                )
+            updates = fresh.get("codes", {})
+            if independent:
+                for label, update in updates.items():
+                    key = update["code_key"]
+                    if key not in failed and not setup_codes({label: update}, self.config)[0]:
+                        failed[key] = "AiiDA registration failed. See the log."
+            elif not setup_codes(updates, self.config)[0]:
+                self.update_message.value = "❌ Code setup failed. Inspect the current state before retrying."
                 return
-        deferred = fresh.get("deferred", {})
-        self.update_message.value = (
-            "✅ Selected configuration applied and login-host runtime checks passed. "
-            "Run computer/code tests and a small scheduler job before production use."
-            + ("<br>⏸ Deferred on this platform: " + escape(", ".join(deferred)) if deferred else "")
-        )
+        deferred = {**fresh.get("deferred", {}), **failed}
+        if failed:
+            count = len(set(chosen["codes"]) - failed.keys())
+            message = f"⚠️ Verified {count} of {len(chosen['codes'])} selected code registrations. Inspect again to retry."
+        else:
+            message = "✅ Selected configuration applied and login-host runtime checks passed."
+        for reason in dict.fromkeys(deferred.values()):
+            keys = ", ".join(sorted(key for key in deferred if deferred[key] == reason))
+            message += f"<br>⏸ {escape(reason)} Deferred: {escape(keys)}."
+        self.update_message.value = message
         self.subtitle.value = ""
 
 
