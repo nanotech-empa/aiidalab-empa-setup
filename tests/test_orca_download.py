@@ -132,3 +132,28 @@ def test_arm64_archive_listed_as_aarch64_after_html_sign_in(acquisition):
     assert path.read_bytes() == data
     assert any("Filebase" in item for item in stages)
     assert any("SHA-256" in item for item in stages)
+
+
+@pytest.mark.parametrize("cookie", ["test%2Bcookie", None])
+def test_live_forum_form_requires_its_own_session_token(acquisition, cookie):
+    variables, _, session = acquisition
+    session.cookies = download.requests.cookies.RequestsCookieJar()
+    if cookie:
+        session.cookies.set("XSRF-TOKEN", cookie, domain="orcaforum.kofo.mpg.de")
+    session.get.return_value = reply(
+        b'<form><input type="password"><input class="xsrfTokenInput" type="hidden" '
+        b'name="t" value="NOT_MODIFIED"></form>'
+    )
+    session.post.return_value = reply(
+        b'<form><dl id="passwordContainer"><input type="password">'
+        b'<small class="innerError">private message</small></dl></form>'
+    )
+    with pytest.raises(download.DownloadError) as error:
+        download.download_archive(variables, "fixture", "fixture")
+    if cookie:
+        assert session.post.call_args.kwargs["data"]["t"] == "test+cookie"
+        assert "marked the password field" in str(error.value)
+    else:
+        session.post.assert_not_called()
+        assert "did not supply its sign-in cookie" in str(error.value)
+    assert "private message" not in str(error.value)

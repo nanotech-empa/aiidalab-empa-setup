@@ -97,6 +97,12 @@ def _forum_archive(session, username, password, filename, progress):
         el["name"]: el.get("value", "")
         for el in form.select("input[type=hidden][name]")
     }
+    # WoltLab fills this placeholder in the browser from the current session.
+    if form.select_one('input.xsrfTokenInput[name="t"][value="NOT_MODIFIED"]'):
+        token = session.cookies.get("XSRF-TOKEN")
+        if not token:
+            raise DownloadError("The ORCA Forum did not supply its sign-in cookie. Please retry.")
+        fields["t"] = unquote(token)
     fields.update(username=username, password=password)
     progress("Signing in to the ORCA Forum…")
     with _network_stage("ORCA Forum sign-in"), session.post(
@@ -112,6 +118,9 @@ def _forum_archive(session, username, password, filename, progress):
             if doc.select_one('a[href*="logout" i]'):
                 home = FORUM + "/"
             elif doc.select_one('form:has(input[type=password])'):
+                for field, label in (("username", "username or email"), ("password", "password")):
+                    if doc.select_one(f"#{field}Container .innerError, #{field}Container.formError"):
+                        raise DownloadError(f"The ORCA Forum marked the {label} field. Check the account message on the Forum sign-in page.")
                 raise DownloadError("The Forum returned its sign-in form again. Open the ORCA Forum to see its account message.")
         if not home or "multifactor" in home.lower():
             raise DownloadError("The Forum requires interactive verification. Open your ORCA Forum account to review it.")
