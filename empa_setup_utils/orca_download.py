@@ -94,7 +94,11 @@ def _forum_archive(session, username, password, filename):
     # pinned release and plain shared archive, never another version or build.
     pages = deque([(home, False)])
     seen = set()
-    architecture = "arm64" if "arm64" in filename else "x86-64"
+    release = re.match(r"orca_(\d+)_(\d+)_(\d+)_linux_([^_]+)_", filename)
+    if not release:
+        raise DownloadError("Unrecognized ORCA release filename in the catalog.")
+    version = ".".join(release.groups()[:3])
+    architecture = release[4].lower()
     while pages and len(seen) < 24:
         url, matched_file = pages.popleft()
         if url in seen:
@@ -118,11 +122,13 @@ def _forum_archive(session, username, password, filename):
             ).lower()
             exact = filename.lower() in detail
             build = (
-                "6.1.1" in detail
+                re.search(r"\borca\s+" + re.escape(version) + r"\b", label, re.I)
+                and "linux" in detail
                 and architecture in detail
-                and "shared" in detail
                 and "tar.xz" in detail
-                and not any(x in detail for x in ("avx2", "nodmrg", "no-dmrg"))
+                and not any(
+                    x in detail for x in ("avx2", "nodmrg", "no-dmrg", "installer")
+                )
             )
             if (
                 exact
@@ -133,6 +139,15 @@ def _forum_archive(session, username, password, filename):
                 )
             ):
                 pages.appendleft((href, True))
+            elif (
+                not matched_file
+                and "filebase" in href.lower()
+                and (
+                    "next" in link.get("rel", [])
+                    or link.find_parent(class_="pagination")
+                )
+            ):
+                pages.append((href, False))
             elif "filebase" in href.lower() and (
                 label.lower()
                 in (

@@ -46,7 +46,12 @@ def test_user_signs_in_once_then_apply_downloads_checks_and_reuses(acquisition):
         ),
         reply(b'<a href="/filebase/">Downloads</a>'),
         reply(
-            f'<a href="/filebase/file/42/">{variables["local_orca_archive_name"]}</a>'.encode()
+            b'<nav class="pagination"><a rel="next" href="/filebase/?page=2">Next</a></nav>'
+        ),
+        reply(
+            b'<a href="/filebase/file/42/">ORCA 6.1.1, Linux, x86-64, .tar.xz Archive</a>'
+            b'<a href="/filebase/file/43/">ORCA 6.1.1, Linux, x86-64, Installer Version</a>'
+            b'<a href="/filebase/file/44/">ORCA 6.1.1, Linux, x86-64, AVX2 .tar.xz Archive</a>'
         ),
         reply(b'<a href="/filebase/file-download/42/">Download</a>'),
         reply(data, media="application/octet-stream"),
@@ -59,7 +64,8 @@ def test_user_signs_in_once_then_apply_downloads_checks_and_reuses(acquisition):
     assert kwargs["data"] == {"username": "user", "password": "secret", "t": "csrf"}
     assert kwargs["allow_redirects"] is False
     assert download.download_archive(variables) == path
-    assert session.post.call_count == 1 and session.get.call_count == 5
+    assert session.post.call_count == 1 and session.get.call_count == 6
+    assert session.get.call_args_list[4].args[0].endswith("/file/42/")
 
 
 def test_wrong_download_leaves_no_archive_or_partial_file(acquisition, monkeypatch):
