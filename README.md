@@ -44,6 +44,10 @@ revision. Inspect downloads it and proposes codes for the installed apps. The
 panel displays the Setup revision and the catalog revision. An existing custom
 catalog branch remains selectable.
 
+On localhost, Setup suggests one MPI task for each CPU available to the
+container and displays the container's memory limit in GiB. Both defaults can
+be edited before inspection. Setup converts memory to KiB for AiiDA.
+
 For localhost, leave the ORCA account fields empty to configure the independent
 programs. Apply installs the SKEAF calculation plugins when the selected apps
 need them. During an additive localhost setup, each executable that passes its

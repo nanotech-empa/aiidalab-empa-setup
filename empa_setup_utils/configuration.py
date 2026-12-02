@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from .localhost_resources import localhost_defaults
+
 
 def resolve_variables(values):
     """Resolve named catalog dependencies; preserve unknown AiiDA/shell fields."""
@@ -87,4 +89,12 @@ def load_config_bundle(file_path):
             ):
                 raise ValueError(f"Invalid native localhost installation task: {name}")
             data["setup_tasks"][name] = task
+    variables = data.get("variables", {})
+    # Released catalogs used one rank and one GiB as universal fallbacks.
+    # Keep explicit site defaults and allow the form or caller to override both.
+    fallbacks = {"local_default_mpi": "1", "local_memory_kib": "1048576"}
+    automatic = {key for key, value in fallbacks.items() if str(variables.get(key)) == value}
+    if automatic:
+        detected = localhost_defaults()
+        variables.update({key: detected[key] for key in automatic if key in detected})
     return data

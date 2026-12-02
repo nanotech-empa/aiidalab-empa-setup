@@ -2,6 +2,7 @@ import asyncio
 import os
 import platform
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from html import escape
 from pathlib import Path
 
@@ -61,6 +62,12 @@ PAGE_FLOW = """<style>
     box-shadow: none !important;
 }
 </style>"""
+
+
+def _display_setting(key, value):
+    if key == "local_memory_kib" and str(value).isdecimal():
+        return format((Decimal(value) / 2**20).normalize(), "f")
+    return str(value)
 
 
 class ConfigAiiDAlabApp(ipw.VBox):
@@ -342,7 +349,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         previous_settings = {
             key: widget.value
             for key, widget in self.runtime_settings.items()
-            if previous_defaults is None or widget.value != str(previous_defaults.get(key, ""))
+            if previous_defaults is None or widget.value != _display_setting(key, previous_defaults.get(key, ""))
         }
         grant_widget = self.config_widgets.get("grant") if self.config_widgets else None
         eligible = tuple(
@@ -390,10 +397,10 @@ class ConfigAiiDAlabApp(ipw.VBox):
             ):
                 continue
             widget = ipw.Text(
-                description=spec.get("description", key),
+                description="Local memory (GiB)" if key == "local_memory_kib" else spec.get("description", key),
                 value=previous_settings[key]
                 if preserve and key in previous_settings
-                else str(self.catalog.get("variables", {}).get(key, "")),
+                else _display_setting(key, self.catalog.get("variables", {}).get(key, "")),
                 style={"description_width": "210px"},
                 layout=ipw.Layout(width="95%"),
             )
@@ -559,6 +566,21 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.invalidate_plan()
 
     def config_arguments(self):
+        settings = {
+            key: widget.value for key, widget in self.runtime_settings.items()
+            if key != "tigu_empa_username" or widget.value
+        }
+        if "local_memory_kib" in settings:
+            if "mac-localhost" in self.computer_selection.value:
+                try:
+                    gib = Decimal(settings["local_memory_kib"])
+                    if not gib.is_finite() or not Decimal(1) / 2**20 <= gib < 2**43:
+                        raise ValueError
+                    settings["local_memory_kib"] = str(int(gib * 2**20))
+                except (ValueError, InvalidOperation):
+                    raise ValueError("Enter a positive local memory size in GiB.") from None
+            else:
+                settings.pop("local_memory_kib")
         return {
             "file_path": self.configuration_file,
             "config_widgets": self.config_widgets,
@@ -573,10 +595,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 for key, widget in self.account_widgets.items()
                 if key in self.computer_selection.value
             },
-            "settings": {
-                key: widget.value for key, widget in self.runtime_settings.items()
-                if key != 'tigu_empa_username' or widget.value
-            },
+            "settings": settings,
         }
 
     def selected_grant(self):
@@ -717,7 +736,12 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 "Select an account for each chosen remote computer."
             )
             return
-        status_ok, msg, self.config = get_config(**self.config_arguments())
+        try:
+            arguments = self.config_arguments()
+        except ValueError as error:
+            self.update_message.value = escape(str(error))
+            return
+        status_ok, msg, self.config = get_config(**arguments)
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if not status_ok:
             self.update_message.value = f"<b>{timestamp}</b>: {msg}"
