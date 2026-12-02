@@ -393,6 +393,22 @@ def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
     monkeypatch.setattr(control, "aiida_computers", lambda: (True, "", set(), set()))
     monkeypatch.setattr(control, "aiida_codes", lambda: (True, "", set(), set()))
     monkeypatch.setattr(control, "check_ssh_config", lambda *_: (True, "", []))
+    # The fixture installs frontend markers. Supply their matching entry points
+    # as well, independently of scientific plugins installed on the CI runner.
+    plugins = {
+        "orca.orca",
+        "empa_orca.orbital_catalog",
+        "empa_orca.orbital_cubes",
+        "empa_orca.electronic_storage",
+        "empa_orca.dyson",
+    }
+    monkeypatch.setattr(
+        control,
+        "entry_points",
+        lambda *, group: [SimpleNamespace(name=name) for name in plugins]
+        if group == "aiida.calculations"
+        else [],
+    )
     widget = automatic_widget
     widget.check_for_all_updates(None)
     plan = widget.updates_needed
