@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: nanotech-empa/aiidalab-alps-files
-          ref: 20c5a39a879242758159696c6d929ea9ff6eb5d0
+          ref: 937979333bb2ab9b288f924a04f431e28bf8a006
           path: companion-catalog
       - uses: actions/setup-python@v7
         with:
