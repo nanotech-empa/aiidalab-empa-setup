@@ -148,7 +148,7 @@ def get_config(
             prepare_applications(data)
             if (selected_computers is None or "mac-localhost" in selected_computers) and "orca" in data["_installed_applications"]:
                 find_licensed_orca_archive(data)
-                if install_local_runtimes and variables.get("local_orca_archive_name") and not variables.get("local_orca_archive") and not Path(variables["local_orca_root"]).exists():
+                if install_local_runtimes and variables.get("local_orca_archive_name") and not variables.get("local_orca_archive") and not (Path(variables["local_orca_root"]) / "orca").is_file():
                     target = cache_path(variables)
                     if target.is_file() or orca_download_available:
                         variables["local_orca_archive"] = str(target)
@@ -329,7 +329,7 @@ def process_aiida_configuration(
         }
         variables = config.get("variables", {})
         if (config.get("_automatic_codes") and vendor_codes and not variables.get("local_orca_archive")
-                and not Path(variables["local_orca_root"]).exists()):
+                and not (Path(variables["local_orca_root"]) / "orca").is_file()):
             for key in sorted(vendor_codes):
                 deferred[key] = (
                     "ORCA Forum sign-in required for the licensed download."

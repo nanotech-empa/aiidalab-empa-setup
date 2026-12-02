@@ -116,7 +116,10 @@ For local ORCA 6.1.1, select **Localhost**. If requested, enter your registered
 ORCA Forum account in Setup. Click **Inspect updates**, review the native
 plan, then click **Apply updates**. Setup downloads the selected archive to
 your private cache, verifies its SHA-256, installs its OpenMPI 4.1.8 runtime
-and registers ORCA, orbital plotting and JSON export in AiiDA. A matching
+and registers `orca-6.1.1@localhost`, orbital plotting and JSON export in AiiDA.
+To retry just the transfer, click **Download ORCA archive**. Its result appears
+beside the account fields. After a verified download, **Inspect updates** and
+**Apply updates** reuse the cached file. A matching
 archive already in **Files → Work** can also be reused. Without download
 access, Inspect lists the deferred ORCA executables and the other available
 codes. Tigu uses the licensed site module. Daint has no ORCA executable.

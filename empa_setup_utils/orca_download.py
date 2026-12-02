@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -42,13 +43,28 @@ def _forum_url(base, href):
     return url if urlsplit(url)[:2] == ("https", "orcaforum.kofo.mpg.de") else None
 
 
+@contextmanager
+def _network_stage(stage):
+    try:
+        yield
+    except requests.HTTPError as error:
+        code = error.response.status_code if error.response is not None else "unknown"
+        raise DownloadError(f"{stage}: HTTP {code}.") from None
+    except requests.RequestException:
+        raise DownloadError(f"{stage}: the connection failed or timed out.") from None
+
+
 def _forum_get(session, url):
     for _ in range(6):
         response = session.get(
             url, stream=True, timeout=(10, 60), allow_redirects=False
         )
         if not response.is_redirect:
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except requests.HTTPError:
+                response.close()
+                raise
             return response
         url = _forum_url(url, response.headers["Location"])
         response.close()
@@ -70,8 +86,10 @@ def _document(response):
     return BeautifulSoup(bytes(page), "html.parser")
 
 
-def _forum_archive(session, username, password, filename):
-    login = _document(_forum_get(session, LOGIN))
+def _forum_archive(session, username, password, filename, progress):
+    progress("Opening the ORCA Forum sign-in page…")
+    with _network_stage("Opening the Forum sign-in page"):
+        login = _document(_forum_get(session, LOGIN))
     form = login.select_one("form:has(input[type=password])")
     if form is None or _forum_url(LOGIN, form.get("action", "")) != LOGIN:
         raise DownloadError("The official ORCA Forum sign-in form has changed.")
@@ -80,16 +98,24 @@ def _forum_archive(session, username, password, filename):
         for el in form.select("input[type=hidden][name]")
     }
     fields.update(username=username, password=password)
-    with session.post(
-        LOGIN, data=fields, allow_redirects=False, timeout=(10, 60)
+    progress("Signing in to the ORCA Forum…")
+    with _network_stage("ORCA Forum sign-in"), session.post(
+        LOGIN, data=fields, headers={"Referer": LOGIN}, allow_redirects=False, timeout=(10, 60)
     ) as reply:
-        if reply.status_code not in (302, 303):
-            raise DownloadError(
-                "Sign in to the ORCA Forum to check your account, licence or any required verification, then retry."
-            )
-        home = _forum_url(LOGIN, reply.headers.get("Location", ""))
-    if not home:
-        raise DownloadError("The official ORCA Forum needs an interactive sign-in.")
+        reply.raise_for_status()
+        home = None
+        if reply.status_code in (302, 303) and reply.headers.get("Location"):
+            home = _forum_url(LOGIN, reply.headers["Location"])
+        elif reply.status_code == 200:
+            doc = _document(reply)
+            # Some installations render the signed-in navigation directly.
+            if doc.select_one('a[href*="logout" i]'):
+                home = FORUM + "/"
+            elif doc.select_one('form:has(input[type=password])'):
+                raise DownloadError("The Forum returned its sign-in form again. Open the ORCA Forum to see its account message.")
+        if not home or "multifactor" in home.lower():
+            raise DownloadError("The Forum requires interactive verification. Open your ORCA Forum account to review it.")
+    progress(f"Looking for {filename} in the Forum Filebase…")
     # Follow the download navigation offered to this signed-in user. Select the
     # pinned release and plain shared archive, never another version or build.
     pages = deque([(home, False)])
@@ -99,19 +125,28 @@ def _forum_archive(session, username, password, filename):
         raise DownloadError("Unrecognized ORCA release filename in the catalog.")
     version = ".".join(release.groups()[:3])
     architecture = release[4].lower()
+    architectures = {"arm64": ("arm64", "aarch64"), "x86-64": ("x86-64", "x86_64", "amd64")}.get(architecture, (architecture,))
+    saw_filebase = False
+    saw_release = False
     while pages and len(seen) < 24:
         url, matched_file = pages.popleft()
         if url in seen:
             continue
         seen.add(url)
-        response = _forum_get(session, url)
+        with _network_stage("Opening the ORCA Filebase archive" if matched_file else "Reading the ORCA Filebase"):
+            response = _forum_get(session, url)
         media = response.headers.get("Content-Type", "").lower()
         if "html" not in media:
             if matched_file:
                 return response
             response.close()
             continue
-        doc = _document(response)
+        with _network_stage("Reading the ORCA Filebase page"):
+            doc = _document(response)
+        if doc.select_one('body#tpl_wcf_login, body[data-page-identifier="com.woltlab.wcf.Login"]'):
+            raise DownloadError("The Filebase returned the sign-in page after the Forum login.")
+        if matched_file:
+            saw_release = True
         for link in doc.select("a[href]"):
             href = _forum_url(url, link["href"])
             if not href or href in seen:
@@ -124,7 +159,7 @@ def _forum_archive(session, username, password, filename):
             build = (
                 re.search(r"\borca\s+" + re.escape(version) + r"\b", label, re.I)
                 and "linux" in detail
-                and architecture in detail
+                and any(arch in detail for arch in architectures)
                 and "tar.xz" in detail
                 and not any(
                     x in detail for x in ("avx2", "nodmrg", "no-dmrg", "installer")
@@ -160,17 +195,24 @@ def _forum_archive(session, username, password, filename):
                 )
                 or re.search(r"\borca\s+6(?:\.1(?:\.1)?)?\s*$", label, re.I)
             ):
+                saw_filebase = True
                 pages.append((href, False))
+    if saw_release:
+        raise DownloadError(f"The Forum listed {filename} but did not provide a downloadable archive in this session.")
+    if not saw_filebase:
+        raise DownloadError("The Forum did not show a Filebase link after sign-in. Check Filebase access in your ORCA Forum account.")
     raise DownloadError(
-        "Your ORCA Forum session did not offer the catalogued archive. Check your download entitlement or ask your site administrator to configure an authorized download source."
+        f"The Filebase did not list {filename} among the releases available to this session."
     )
 
 
-def download_archive(variables, username="", password=""):
+def download_archive(variables, username="", password="", *, progress=None):
     """Download on Apply and publish a private file only after its SHA-256 matches."""
+    progress = progress or (lambda message: None)
     target = cache_path(variables)
     expected = variables["local_orca_archive_sha256"]
     if target.is_file():
+        progress("Verifying the cached ORCA archive…")
         with target.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() == expected:
                 return target
@@ -179,13 +221,14 @@ def download_archive(variables, username="", password=""):
         raise DownloadError(
             "Enter your registered ORCA Forum account to download ORCA."
         )
-    try:
+    with _network_stage("Transferring the ORCA archive"):
         with requests.Session() as session:
             if source:
                 if urlsplit(source).scheme != "https":
                     raise DownloadError(
                         "The configured ORCA distribution source must use HTTPS."
                     )
+                progress("Contacting the authorized ORCA distribution source…")
                 response = session.get(
                     source, timeout=(10, 120), stream=True, allow_redirects=False
                 )
@@ -196,12 +239,13 @@ def download_archive(variables, username="", password=""):
                     )
                 response.raise_for_status()
             else:
-                response = _forum_archive(session, username, password, target.name)
+                response = _forum_archive(session, username, password, target.name, progress)
             with response:
                 if "html" in response.headers.get("Content-Type", "").lower():
                     raise DownloadError(
                         "The download source returned a sign-in page instead of the ORCA archive."
                     )
+                progress("Downloading the ORCA archive and checking its SHA-256…")
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 with tempfile.NamedTemporaryFile(
                     dir=target.parent, delete=False
@@ -220,8 +264,4 @@ def download_archive(variables, username="", password=""):
                         os.replace(temp, target)
                     finally:
                         temp.unlink(missing_ok=True)
-    except requests.RequestException:
-        raise DownloadError(
-            "The authorized ORCA download failed. Check the connection or access and retry."
-        ) from None
     return target

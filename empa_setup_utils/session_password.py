@@ -19,9 +19,11 @@ class SessionPassword(anywidget.AnyWidget):
         const commit = () => model.send({ password: input.value });
         const clear = (message) => { if (message.clear) input.value = ""; };
         input.addEventListener("change", commit);
+        input.addEventListener("blur", commit);
         model.on("msg:custom", clear);
         return () => {
             input.removeEventListener("change", commit);
+            input.removeEventListener("blur", commit);
             model.off("msg:custom", clear);
             input.value = "";
         };

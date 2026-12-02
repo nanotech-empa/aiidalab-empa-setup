@@ -443,6 +443,9 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
         "local_orca_dyson",
     } <= required
     widget.orca_account.value = "fixture"
+    widget.check_button.click()
+    assert widget.start_button.disabled
+    assert "has not received the ORCA Forum password" in widget.orca_status.value
     widget.orca_password.value = "test-secret"
     assert "value" not in widget.orca_password.get_state()
     widget.check_for_all_updates(None)
@@ -459,7 +462,7 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     )
 
     # Simulate independent failures during Apply, including a failed ORCA login.
-    def denied(*args):
+    def denied(*args, **kwargs):
         raise start.DownloadError("Login refused")
 
     monkeypatch.setattr(start, "download_archive", denied)
@@ -477,12 +480,28 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
         return True, []
     monkeypatch.setattr(start, "setup_codes", register)
     widget.start_button.click()
+    assert "ORCA was not installed or registered" in widget.update_message.value
+    assert "Login refused" in widget.orca_status.value
+    assert widget.orca_password.value == ""
     assert "Login refused" in widget.update_message.value
     assert "SKEAF plugin installation failed" in widget.update_message.value
     assert "local_itensor_project" not in ran and "local_orca_runtime" not in ran
     assert registered == required - licensed - {
         "local_skeaf", "local_wan2skeaf", "local_itensor_gs", "local_itensor_segment"
     }
+    # The targeted retry downloads directly, outside the runtime installation loop.
+    previous = list(ran)
+    def obtain(variables, username, password, *, progress):
+        assert username == "fixture" and password == "retry-secret"
+        progress("Downloading the archive")
+        return Path(variables["local_orca_archive_name"])
+    monkeypatch.setattr(start, "download_archive", obtain)
+    widget.orca_password.value = "retry-secret"
+    widget.orca_download_button.click()
+    assert "Verified orca_6_1_1" in widget.orca_status.value
+    assert "Apply updates to install and register ORCA" in widget.update_message.value
+    assert widget.orca_password.value == "" and ran == previous
+    widget.orca_account.value = ""
     # A future plugin without an installer affects only its own registration.
     plugins.discard(widget.config["codes"]["local_pythtb"]["default_calc_job_plugin"])
     widget.check_button.click()

@@ -89,3 +89,46 @@ def test_forum_password_can_only_be_posted_to_its_own_login(acquisition):
     with pytest.raises(download.DownloadError, match="sign-in form"):
         download.download_archive(variables, "user", "secret")
     session.post.assert_not_called()
+
+
+def test_forum_login_and_navigation_failures_remain_distinguishable(acquisition):
+    variables, _, session = acquisition
+    form = b'<form><input type="password"></form>'
+    session.get.return_value = reply(form)
+    session.post.return_value = reply(form)
+    with pytest.raises(download.DownloadError, match="returned its sign-in form again"):
+        download.download_archive(variables, "user", "secret")
+    session.post.return_value = reply(b"", location="/index.php?multifactor-authentication/")
+    with pytest.raises(download.DownloadError, match="interactive verification"):
+        download.download_archive(variables, "user", "secret")
+    session.post.return_value = reply(b"", location="/")
+    session.get.side_effect = [reply(form), reply(b"<p>Welcome</p>")]
+    with pytest.raises(download.DownloadError, match="did not show a Filebase link"):
+        download.download_archive(variables, "user", "secret")
+    refused = reply(b"")
+    refused.status_code = 403
+    refused.raise_for_status.side_effect = download.requests.HTTPError(
+        "private-url-and-token", response=refused
+    )
+    session.get.side_effect = [reply(form), refused]
+    with pytest.raises(download.DownloadError, match="Reading the ORCA Filebase: HTTP 403") as exc:
+        download.download_archive(variables, "user", "secret")
+    assert "private-url-and-token" not in str(exc.value)
+
+
+def test_arm64_archive_listed_as_aarch64_after_html_sign_in(acquisition):
+    variables, data, session = acquisition
+    variables["local_orca_archive_name"] = variables["local_orca_archive_name"].replace("x86-64", "arm64")
+    session.post.return_value = reply(b'<a href="/index.php?logout/">Log out</a>')
+    session.get.side_effect = [
+        reply(b'<form><input type="password"></form>'),
+        reply(b'<a href="/filebase/">Filebase</a>'),
+        reply(b'<a href="/filebase/file/5/">ORCA 6.1.1, Linux AArch64, .tar.xz Archive</a>'),
+        reply(b'<a href="/filebase/file-download/5/">Download</a>'),
+        reply(data, media="application/octet-stream"),
+    ]
+    stages = []
+    path = download.download_archive(variables, "user", "secret", progress=stages.append)
+    assert path.read_bytes() == data
+    assert any("Filebase" in item for item in stages)
+    assert any("SHA-256" in item for item in stages)
