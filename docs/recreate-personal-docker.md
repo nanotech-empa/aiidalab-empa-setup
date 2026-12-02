@@ -4,9 +4,9 @@ Install the scientific apps using the script below or AiiDAlab's app manager, th
 **AiiDAlab Config App**. The setup detects their frontend installations and QE
 property plugins. Choose Localhost, Tigu and/or Daint and the required accounts;
 there is no Code or runtime-path selector. The native Localhost recipes target
-Linux ARM64 inside Docker. On ARM64, start with Localhost, set its CPU/memory
-budget, then Inspect and review before Apply. On Intel/AMD Linux, use compatible
-existing Codes or a configured remote computer.
+Linux ARM64 and Intel/AMD x86-64 inside Docker. On either CPU, select Localhost,
+set its CPU/memory budget, then Inspect and review before Apply. Setup selects
+the native packages and compiler recipes for the Linux container.
 
 Only the installed apps' required Codes and scoped supporting recipes are planned.
 Install another app and inspect again to add its requirements. Existing matching
@@ -32,7 +32,7 @@ scientific settings, versions, ABI identities or licensing requirements.
 
 Use a new official full-stack container with its own home, AiiDA profile,
 database, repository and broker. `localhost` means Linux inside that container,
-not macOS. The native recipes in this candidate target Linux ARM64 only.
+not macOS. Record whether the Linux container runs on ARM64 or x86-64.
 Keep existing containers, scientific results and research runtimes intact.
 
 ## Select and inspect the base

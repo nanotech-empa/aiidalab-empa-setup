@@ -24,11 +24,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def rendered(monkeypatch, **kwargs):
-    # Parse the ARM64 catalog on any CI host; no native task executes here.
-    monkeypatch.setattr(
-        "empa_setup_utils.selection.platform.machine", lambda: "aarch64"
-    )
+def rendered(monkeypatch, arch="aarch64", **kwargs):
+    # Render the selected target on any host without executing its native tasks.
+    monkeypatch.setattr("empa_setup_utils.selection.platform.machine", lambda: arch)
     monkeypatch.setattr(
         control, "get_local_commit", lambda: "reviewed-fixture-revision"
     )
@@ -53,6 +51,8 @@ def rendered(monkeypatch, **kwargs):
             ["local_cp2k_spm_runtime"],
         ),
         (["local_block2"], ["local_block2_runtime"]),
+        (["local_phonopy"], ["local_phonopy_runtime"]),
+        (["local_wan2skeaf"], ["local_wan2skeaf_runtime"]),
         (
             ["local_cubehandler", "local_orca_cube_render"],
             ["local_cube_render_runtime"],
@@ -66,8 +66,11 @@ def rendered(monkeypatch, **kwargs):
         (["local_bader", "local_ppafm", "local_critic2"], ["local_native_support"]),
     ],
 )
-def test_selected_real_catalog_has_only_its_own_tasks(monkeypatch, codes, expected):
-    config = rendered(monkeypatch)
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_selected_real_catalog_has_only_its_own_tasks(
+    monkeypatch, codes, expected, arch
+):
+    config = rendered(monkeypatch, arch)
     computers, codes = select_resources(config, None, ["mac-localhost"], codes)
     tasks = installation_tasks(config, computers, codes)
     assert [t["name"] for t in tasks] == expected

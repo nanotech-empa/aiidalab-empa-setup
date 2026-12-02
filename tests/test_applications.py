@@ -396,11 +396,9 @@ def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
     # The fixture installs frontend markers. Supply their matching entry points
     # as well, independently of scientific plugins installed on the CI runner.
     plugins = {
-        "orca.orca",
-        "empa_orca.orbital_catalog",
-        "empa_orca.orbital_cubes",
-        "empa_orca.electronic_storage",
-        "empa_orca.dyson",
+        code["default_calc_job_plugin"]
+        for code in load_config_bundle(CATALOG)["codes"].values()
+        if code["computer"] == "mac-localhost"
     }
     monkeypatch.setattr(
         control,
@@ -416,8 +414,18 @@ def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
     assert {"local_orca", "local_orca_plot", "local_orca_2json"} <= plan[
         "deferred"
     ].keys()
-    assert "local_cp2k" in plan["deferred"]
-    assert plan["selection"]["codes"] == ["local_orca_dyson", "local_orca_tools"]
+    required = applications.codes_for_applications(
+        widget.catalog, widget.installed_applications, {"mac-localhost"}
+    )
+    licensed = {"local_orca", "local_orca_plot", "local_orca_2json"}
+    assert set(plan["selection"]["codes"]) == required - licensed
+    assert {
+        "local_cp2k",
+        "local_stm",
+        "local_block2",
+        "local_orca_tools",
+        "local_orca_dyson",
+    } <= required
     widget.orca_account.value = "fixture"
     widget.orca_password.value = "test-secret"
     assert "value" not in widget.orca_password.get_state()
@@ -425,13 +433,8 @@ def test_x86_inspection_uses_the_native_catalog_and_preserves_remote_codes(
     plan = widget.updates_needed
     assert plan["acquire_orca"] and not plan["blocked"]
     assert "test-secret" not in str(plan) + str(widget.config)
-    assert set(plan["selection"]["codes"]) == {
-        "local_orca",
-        "local_orca_plot",
-        "local_orca_2json",
-        "local_orca_dyson",
-        "local_orca_tools",
-    }
+    assert set(plan["selection"]["codes"]) == required
+    assert "cp2k-2026.2-linux-x86_64.json" in str(plan["tasks"])
     assert (
         widget.config["variables"]["local_orca_archive_name"]
         == "orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz"
