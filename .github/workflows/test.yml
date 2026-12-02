@@ -5,7 +5,7 @@ on:
     branches: [main]
 jobs:
   registration:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     env:
       AIIDA_PATH: /tmp/empa-setup-ci
     strategy:
@@ -13,12 +13,17 @@ jobs:
       matrix:
         aiida: ['aiida-core==2.9.4']
         aiidalab: ['26.9.0', '26.10.0']
+        runner: [ubuntu-24.04]
+        include:
+          - aiida: aiida-core==2.9.4
+            aiidalab: 26.10.0
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           repository: nanotech-empa/aiidalab-alps-files
-          ref: f207f4c3be02341077c8e082b575e4cccef22a65
+          ref: 6da49a930cd8c292cfc47953e7cd28f0ed347340
           path: companion-catalog
       - uses: actions/setup-python@v7
         with:
@@ -31,3 +36,13 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
         run: python -m pytest -q tests
+      - name: Install and register both native ORCA helpers twice
+        if: matrix.aiidalab == '26.10.0'
+        env:
+          AIIDA_PATH: ${{ runner.temp }}/native-helper-test-profile
+          EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          TEST_NATIVE_ORCA_HELPERS: '1'
+        run: |
+          python -m pip install 'aiida-empa-orca @ git+https://github.com/nanotech-empa/aiidalab-orca.git@4d92f718aa3d51e055dbe593ab6444fe7322ecbc#subdirectory=backend'
+          python -m pytest -q -s tests/test_native_orca_helpers.py

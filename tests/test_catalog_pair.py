@@ -62,6 +62,7 @@ def rendered(monkeypatch, **kwargs):
             ["local_julia_runtime", "local_itensor_project"],
         ),
         (["local_orca", "local_orca_plot"], ["local_orca_runtime"]),
+        (["local_orca_tools", "local_orca_dyson"], ["local_orca_helpers"]),
         (["local_bader", "local_ppafm", "local_critic2"], ["local_native_support"]),
     ],
 )
