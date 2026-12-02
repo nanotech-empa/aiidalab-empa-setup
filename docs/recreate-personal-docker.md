@@ -18,7 +18,7 @@ or affected active calculation invalidates Apply.
 Local QE programs belong to the official Quantum ESPRESSO app. Install that app
 and complete its localhost code setup if wanted. EMPA setup preserves those Codes
 and does not patch the official app. QE-PP still requires PythonJob/Python Codes.
-For local ORCA, the user signs in to their ORCA Forum account in Setup or uses
+For local ORCA, the user selects their FACCTs or ORCA Forum account in Setup or uses
 the distribution channel configured for their site. Apply fetches and checks
 the selected native archive and MPI runtime. Tigu is the single module-based target, including PythTB;
 Daint uses the maintained uenvs and excludes ORCA executables, Gaussian and PythTB.

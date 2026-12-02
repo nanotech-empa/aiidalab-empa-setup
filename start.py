@@ -33,7 +33,7 @@ from empa_setup_utils.control import (
     setup_codes,
     setup_computers,
 )
-from empa_setup_utils.orca_download import LOGIN, REGISTER, DownloadError, download_archive, site_source
+from empa_setup_utils.orca_download import FACCTS_DOWNLOADS, LOGIN, REGISTER, DownloadError, download_archive, site_source
 from empa_setup_utils.readiness import code_runtimes
 from empa_setup_utils.repo_utils import (
     BRANCH,
@@ -86,15 +86,20 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.updates_needed = {}
         self.installed_applications = {}
         self.applications_summary = ipw.HTML()
-        self.orca_account = ipw.Text(description="ORCA Forum user", style={"description_width": "initial"}, continuous_update=False)
+        self.orca_provider = ipw.Dropdown(
+            description="ORCA download account", style={"description_width": "initial"},
+            options=[("FACCTs Customer Downloads", "faccts"), ("ORCA Forum", "forum")],
+        )
+        self.orca_account = ipw.Text(description="FACCTs email", style={"description_width": "initial"}, continuous_update=False)
         self.orca_password = SessionPassword()
         self.orca_help = ipw.HTML()
         self.orca_download_button = ipw.Button(description="Download ORCA archive", layout=ipw.Layout(width="auto"))
         self.orca_download_button.on_click(self.download_orca_only)
         self.orca_status = ipw.HTML()
         self.orca_access = ipw.VBox([
-            self.orca_help, self.orca_account, self.orca_password, self.orca_download_button, self.orca_status
+            self.orca_provider, self.orca_help, self.orca_account, self.orca_password, self.orca_download_button, self.orca_status
         ])
+        self.orca_provider.observe(self.on_orca_provider_change, names="value")
         self.orca_account.observe(self.invalidate_plan, names="value")
         self.orca_password.observe(self.invalidate_plan, names="value")
         self.computer_choices = ipw.VBox()
@@ -477,7 +482,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         show_access = local_orca and not (Path(variables.get("local_orca_root", "/")) / "orca").is_file()
         self.orca_access.layout.display = "" if show_access else "none"
         self.orca_download_button.layout.display = "" if variables.get("local_orca_archive_name") else "none"
-        for field in (self.orca_account, self.orca_password):
+        for field in (self.orca_provider, self.orca_account, self.orca_password):
             field.layout.display = "none" if site_source() or not variables.get("local_orca_archive_name") else ""
         if not show_access and self.orca_password.value:
             self.orca_password.clear()
@@ -489,6 +494,12 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 )
             elif site_source():
                 self.orca_help.value = "Setup will download ORCA from this site's authorized source when you apply."
+            elif self.orca_provider.value == "faccts":
+                self.orca_help.value = (
+                    f"<b>ORCA for Linux {escape(platform.machine())}</b><br>"
+                    f'Use the email and password you use for <a href="{FACCTS_DOWNLOADS}" target="_blank" rel="noopener">FACCTs Customer Downloads</a>. '
+                    "Apply downloads and installs ORCA. To verify the download first, click Download ORCA archive."
+                )
             else:
                 self.orca_help.value = (
                     f"<b>ORCA for Linux {escape(platform.machine())}</b><br>"
@@ -571,13 +582,21 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.runtime_settings["tigu_ela_key"].value = path
         self.invalidate_plan()
 
+    def on_orca_provider_change(self, _):
+        self.invalidate_plan()
+        self.orca_password.clear()
+        self.orca_account.value = ""
+        self.orca_account.description = "FACCTs email" if self.orca_provider.value == "faccts" else "ORCA Forum user"
+        self.orca_status.value = ""
+        self.on_computers_change(None)
+
     def _acquire_orca(self, variables):
         def show_progress(message):
             self.orca_status.value = escape(message)
 
         try:
             archive = download_archive(
-                variables, self.orca_account.value.strip(), self.orca_password.value, progress=show_progress
+                variables, self.orca_account.value.strip(), self.orca_password.value, progress=show_progress, provider=self.orca_provider.value
             )
         except (DownloadError, OSError) as error:
             reason = f"ORCA download failed: {error}"
@@ -792,7 +811,8 @@ class ConfigAiiDAlabApp(ipw.VBox):
             and bool(self.orca_account.value.strip()) != bool(self.orca_password.value)
         ):
             missing = "password" if self.orca_account.value.strip() else "username"
-            message = f"Setup has not received the ORCA Forum {missing}. Enter it and inspect again, or clear both fields to skip the ORCA download."
+            provider = "FACCTs" if self.orca_provider.value == "faccts" else "ORCA Forum"
+            message = f"Setup has not received the {provider} {missing}. Enter it and inspect again, or clear both fields to skip the ORCA download."
             self.orca_status.value = self.update_message.value = "⚠️ " + message
             return
         # A local-only deactivation plan needs no CSCS certificate.

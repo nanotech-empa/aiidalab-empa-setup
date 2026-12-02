@@ -15,6 +15,9 @@ from bs4 import BeautifulSoup
 FORUM = "https://orcaforum.kofo.mpg.de"
 LOGIN = FORUM + "/index.php?login/"
 REGISTER = FORUM + "/index.php?register/"
+FACCTS = "https://www.faccts.de"
+FACCTS_DOWNLOADS = FACCTS + "/customer"
+FACCTS_LOGIN = FACCTS_DOWNLOADS + "/login"
 
 
 class DownloadError(ValueError):
@@ -215,8 +218,91 @@ def _forum_archive(session, username, password, filename, progress):
     )
 
 
-def download_archive(variables, username="", password="", *, progress=None):
+def _faccts_get(session, url, *, archive=False):
+    """Use the portal session only on its own origin. A vendor CDN gets a plain GET."""
+    for _ in range(6):
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+            raise DownloadError("FACCTs supplied an unsupported download address.")
+        options = dict(stream=True, timeout=(10, 120), allow_redirects=False)
+        if parts.netloc == urlsplit(FACCTS).netloc:
+            response = session.get(url, **options)
+        elif archive:
+            # Preparing directly keeps customer cookies, credentials and Referer
+            # out of a request to the storage host named by the vendor.
+            response = session.send(requests.Request("GET", url).prepare(), **options)
+        else:
+            raise DownloadError("The FACCTs portal requested an external sign-in.")
+        if not response.is_redirect:
+            try:
+                response.raise_for_status()
+            except requests.HTTPError:
+                response.close()
+                raise
+            return response, url
+        url = urljoin(url, response.headers["Location"])
+        response.close()
+    raise DownloadError("Too many redirects from the FACCTs download portal.")
+
+
+def _faccts_archive(session, username, password, filename, progress):
+    progress("Opening FACCTs Customer Downloads…")
+    with _network_stage("Opening FACCTs Customer Downloads"):
+        response, login_url = _faccts_get(session, FACCTS_DOWNLOADS)
+        form = _document(response).select_one('form[method="post" i]:has(input[type=password])')
+    action = urljoin(login_url, form.get("action", "")) if form is not None else ""
+    if (form is None or urlsplit(action)[:3] != urlsplit(FACCTS_LOGIN)[:3]
+            or not form.select_one('input[name=username]') or not form.select_one('input[name=password]')):
+        raise DownloadError("The FACCTs customer sign-in form has changed.")
+    fields = {el["name"]: el.get("value", "") for el in form.select("input[type=hidden][name]")}
+    fields.update(username=username, password=password, came_from="/customer")
+    progress("Signing in to FACCTs Customer Downloads…")
+    with _network_stage("FACCTs customer sign-in"), session.post(
+        action, data=fields, headers={"Referer": login_url},
+        timeout=(10, 60), allow_redirects=False,
+    ) as reply:
+        reply.raise_for_status()
+        if reply.is_redirect:
+            url = urljoin(action, reply.headers["Location"])
+            doc = None
+        else:
+            url = action
+            doc = _document(reply)
+    progress(f"Looking for {filename} in FACCTs Customer Downloads…")
+    queue = deque([url])
+    seen = set()
+    while queue and len(seen) < 8:
+        url = queue.popleft()
+        if url in seen:
+            continue
+        seen.add(url)
+        if doc is None:
+            with _network_stage("Reading FACCTs Customer Downloads"):
+                response, url = _faccts_get(session, url)
+                doc = _document(response)
+        if doc.select_one('form:has(input[type=password])'):
+            raise DownloadError("FACCTs returned its sign-in form. Check the account message in FACCTs Customer Login.")
+        for link in doc.select("a[href]"):
+            href = urljoin(url, link["href"])
+            target = urlsplit(href)
+            label = link.get_text(" ", strip=True)
+            names = (label, link.get("download"), link.get("title"), unquote(target.path.rsplit("/", 1)[-1]))
+            if filename in names:
+                with _network_stage("Opening the FACCTs archive"):
+                    response, _ = _faccts_get(session, href, archive=True)
+                return response
+            if (target.netloc == urlsplit(FACCTS).netloc
+                    and label.lower() in {"downloads", "orca", "orca downloads", "download orca", "orca 6.1.1"}
+                    and href not in seen and "logout" not in target.path.lower()):
+                queue.append(href)
+        doc = None
+    raise DownloadError(f"FACCTs Customer Downloads did not list the selected archive {filename} for this account.")
+
+
+def download_archive(variables, username="", password="", *, progress=None, provider="forum"):
     """Download on Apply and publish a private file only after its SHA-256 matches."""
+    if provider not in ("faccts", "forum"):
+        raise DownloadError("Choose an ORCA download account provider.")
     progress = progress or (lambda message: None)
     target = cache_path(variables)
     expected = variables["local_orca_archive_sha256"]
@@ -228,7 +314,7 @@ def download_archive(variables, username="", password="", *, progress=None):
     source = site_source()
     if not source and not (username and password):
         raise DownloadError(
-            "Enter your registered ORCA Forum account to download ORCA."
+            "Enter the account details for your selected ORCA download provider."
         )
     with _network_stage("Transferring the ORCA archive"):
         with requests.Session() as session:
@@ -247,12 +333,14 @@ def download_archive(variables, username="", password="", *, progress=None):
                         "The configured source must point to the authorized HTTPS archive."
                     )
                 response.raise_for_status()
+            elif provider == "faccts":
+                response = _faccts_archive(session, username, password, target.name, progress)
             else:
                 response = _forum_archive(session, username, password, target.name, progress)
             with response:
                 if "html" in response.headers.get("Content-Type", "").lower():
                     raise DownloadError(
-                        "The download source returned a sign-in page instead of the ORCA archive."
+                        "The download link returned a web page. Check for a sign-in or licence prompt in your download provider."
                     )
                 progress("Downloading the ORCA archive and checking its SHA-256…")
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

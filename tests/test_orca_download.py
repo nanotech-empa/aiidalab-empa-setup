@@ -157,3 +157,52 @@ def test_live_forum_form_requires_its_own_session_token(acquisition, cookie):
         session.post.assert_not_called()
         assert "did not supply its sign-in cookie" in str(error.value)
     assert "private message" not in str(error.value)
+
+
+@pytest.mark.parametrize("arch", ["arm64", "x86-64"])
+def test_faccts_customer_login_uses_exact_archive_and_private_cache(acquisition, arch):
+    variables, data, session = acquisition
+    filename = variables["local_orca_archive_name"].replace("x86-64", arch)
+    variables["local_orca_archive_name"] = filename
+    other = filename.replace(".tar.xz", "_nodmrg.tar.xz")
+    listing = (f'<a href="/customer/other">{other}</a>'
+               f'<a href="/customer/archive">{filename}</a>').encode()
+    session.get.side_effect = [
+        reply(b"", location="/customer/login?came_from=%2Fcustomer"),
+        reply(b'<form method="POST"><input name="username"><input name="password" type="password">'
+              b'<input type="hidden" name="came_from" value="/customer"></form>'),
+        reply(listing),
+        reply(b"", location="https://distribution.example.test/file"),
+    ]
+    session.post.return_value = reply(b"", location="/customer")
+    session.send.return_value = reply(data, media="application/x-xz")
+    path = download.download_archive(variables, "fixture", "fixture", provider="faccts")
+    assert path.read_bytes() == data
+    assert session.post.call_args.args == (download.FACCTS_LOGIN + "?came_from=%2Fcustomer",)
+    assert session.post.call_args.kwargs["allow_redirects"] is False
+    assert session.post.call_args.kwargs["data"] == dict(username="fixture", password="fixture", came_from="/customer")
+    assert all(call.args[0].startswith(download.FACCTS + "/") for call in session.get.call_args_list)
+    assert session.get.call_args.args == (download.FACCTS + "/customer/archive",)
+    storage_request = session.send.call_args.args[0]
+    assert storage_request.method == "GET" and not storage_request.headers and storage_request.body is None
+    assert download.download_archive(variables, provider="faccts") == path
+    assert session.post.call_count == 1
+
+
+def test_faccts_refuses_unexpected_form_and_reports_missing_build(acquisition):
+    variables, _, session = acquisition
+    session.get.side_effect = [
+        reply(b"", location="/customer/login"),
+        reply(b'<form method="POST" action="https://other.example/login"><input name="username"><input name="password" type="password"></form>'),
+    ]
+    with pytest.raises(download.DownloadError, match="customer sign-in form has changed"):
+        download.download_archive(variables, "fixture", "fixture", provider="faccts")
+    session.post.assert_not_called()
+    session.get.side_effect = [
+        reply(b"", location="/customer/login"),
+        reply(b'<form method="POST"><input name="username"><input type="password" name="password"></form>'),
+    ]
+    session.post.return_value = reply(b'<a href="/customer/other">orca_6_1_1_linux_x86-64_shared_openmpi418_nodmrg.tar.xz</a>')
+    with pytest.raises(download.DownloadError, match="did not list the selected archive"):
+        download.download_archive(variables, "fixture", "fixture", provider="faccts")
+    session.send.assert_not_called()

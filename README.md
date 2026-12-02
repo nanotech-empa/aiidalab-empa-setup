@@ -112,8 +112,10 @@ without that explicit choice. UUIDs, provenance links and scientific records are
 retained. Computer replacement remains opt-in and is blocked if it would affect
 kept Codes. A changed app set or catalog invalidates the reviewed plan.
 
-For local ORCA 6.1.1, select **Localhost**. If requested, enter your registered
-ORCA Forum account in Setup. Click **Inspect updates**, review the native
+For local ORCA 6.1.1, select **Localhost**. Under **ORCA download account**,
+choose the site where you can see the release. **FACCTs Customer Downloads**
+accepts your FACCTs email and password. **ORCA Forum** accepts your Forum
+username or email and password. Setup sends credentials only to your selection. Click **Inspect updates**, review the native
 plan, then click **Apply updates**. Setup downloads the selected archive to
 your private cache, verifies its SHA-256, installs its OpenMPI 4.1.8 runtime
 and registers `orca-6.1.1@localhost`, orbital plotting and JSON export in AiiDA.
@@ -128,7 +130,8 @@ An administrator with distribution rights for the target users can configure
 an HTTPS archive source in the notebook environment with
 `EMPA_ORCA_ARCHIVE_URL_X86_64` or `EMPA_ORCA_ARCHIVE_URL_AARCH64`. The endpoint
 must return the matching archive directly. Keep private links in deployment
-secrets. The default account channel is the
+secrets. Available account channels are
+[FACCTs Customer Downloads](https://www.faccts.de/customer) and the
 [official ORCA Forum](https://orcaforum.kofo.mpg.de/).
 
 Technical recipe paths remain

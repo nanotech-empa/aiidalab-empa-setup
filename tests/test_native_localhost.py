@@ -99,7 +99,7 @@ def test_cp2k_registered_code_runs_h2_on_two_ranks(
         aiida_profile,
         tmp_path,
         monkeypatch,
-        codes=["local_cp2k"],
+        codes=["local_cp2k", "local_stm", "local_overlap", "local_sparse_overlap", "local_cp2k_unfolding"],
         task="local_cp2k_spm_runtime",
         prefix_setting="local_cp2k_prefix",
     )

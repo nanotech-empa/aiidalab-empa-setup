@@ -10,7 +10,7 @@ class SessionPassword(anywidget.AnyWidget):
     _esm = """
     export function render({ model, el }) {
         const label = document.createElement("label");
-        label.textContent = "ORCA Forum password ";
+        label.textContent = "Password ";
         const input = document.createElement("input");
         input.type = "password";
         input.autocomplete = "current-password";

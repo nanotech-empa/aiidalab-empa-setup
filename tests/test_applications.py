@@ -442,6 +442,12 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
         "local_orca_tools",
         "local_orca_dyson",
     } <= required
+    assert widget.orca_provider.value == "faccts"
+    widget.orca_account.value = "customer-fixture"
+    widget.orca_password.value = "customer-fixture"
+    widget.orca_provider.value = "forum"
+    assert not widget.orca_account.value and not widget.orca_password.value
+    assert widget.orca_account.description == "ORCA Forum user"
     widget.orca_account.value = "fixture"
     widget.check_button.click()
     assert widget.start_button.disabled
@@ -491,7 +497,8 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     }
     # The targeted retry downloads directly, outside the runtime installation loop.
     previous = list(ran)
-    def obtain(variables, username, password, *, progress):
+    def obtain(variables, username, password, *, progress, provider):
+        assert provider == "forum"
         assert username == "fixture" and password == "retry-secret"
         progress("Downloading the archive")
         return Path(variables["local_orca_archive_name"])

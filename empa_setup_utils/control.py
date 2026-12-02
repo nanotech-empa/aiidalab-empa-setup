@@ -332,7 +332,7 @@ def process_aiida_configuration(
                 and not (Path(variables["local_orca_root"]) / "orca").is_file()):
             for key in sorted(vendor_codes):
                 deferred[key] = (
-                    "ORCA Forum sign-in required for the licensed download."
+                    "Sign in with FACCTs or the ORCA Forum for the licensed download."
                     if variables.get("local_orca_archive_name")
                     else "This catalog requires the licensed ORCA archive in Files → Work."
                 )
