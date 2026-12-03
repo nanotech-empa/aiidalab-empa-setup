@@ -362,6 +362,9 @@ def test_independent_app_choices_scope_inspect_and_apply(automatic_widget, disco
     widget.start_button.click()
     assert sorted(registered) == old["selection"]["codes"]
     assert calls == [task["name"] for task in old["tasks"]]
+    assert widget.progress.children
+    assert all(row.value.endswith("… Done") for row in widget.progress.children)
+    assert widget.output.layout.display == "none" and not widget.output.outputs
 
 
 def test_app_changes_before_apply_cannot_reach_installers(
@@ -536,6 +539,7 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     ran = []
     def run_tasks(tasks, config):
         ran.append(tasks[0]["name"])
+        print("Installer diagnostic for", tasks[0]["name"])
         return tasks[0]["name"] != "local_julia_runtime"
     monkeypatch.setattr(start, "execute_setup_tasks", run_tasks)
     monkeypatch.setattr(start, "manage_uenv_images", lambda items: True)
@@ -555,6 +559,14 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     assert registered == required - licensed - {
         "local_skeaf", "local_wan2skeaf", "local_itensor_gs", "local_itensor_segment"
     }
+    assert widget.output.layout.display != "none"
+    diagnostics = "".join(entry["text"] for entry in widget.output.outputs)
+    assert "Installer diagnostic for local_julia_runtime" in diagnostics
+    assert "Installer diagnostic for local_cp2k_spm_runtime" not in diagnostics
+    assert any(row.value.endswith("… Failed") for row in widget.progress.children)
+    widget.clear_button.click()
+    assert widget.output.layout.display == "none" and not widget.output.outputs
+    assert "Login refused" in widget.update_message.value
     # The targeted retry downloads directly, outside the runtime installation loop.
     previous = list(ran)
     def obtain(variables, username, password, *, progress, provider):

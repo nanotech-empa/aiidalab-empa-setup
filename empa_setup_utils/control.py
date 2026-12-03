@@ -408,6 +408,8 @@ def process_aiida_configuration(
         if data["setup"].get("transport", "core.ssh") != "core.local"
     }
     config_ok, msg, config_hosts = check_ssh_config(Path(config_path), remote_selected, config.get("ssh_config", {}))
+    if config_ok and config.get("_automatic_codes"):
+        msg = ""
     if not config_ok:
         plan["ssh_config"] = {"rename": True, "hosts": config_hosts}
 
@@ -497,7 +499,8 @@ def process_aiida_configuration(
         label = data["setup"]["label"]
         if label in active_computers:
             equal, detail = computer_comparisons.get(label) or compare_computer_configuration(label, data)
-            msg += detail
+            if not equal or not config.get("_automatic_codes"):
+                msg += detail
             if equal:
                 continue
             if not update_computers:
@@ -533,7 +536,8 @@ def process_aiida_configuration(
         )
         if active_pk is not None and not replacing_computer:
             equal, detail = comparisons.get(label) or compare_code_configuration(label, {**data, "computer": computer})
-            msg += detail
+            if not equal or not config.get("_automatic_codes"):
+                msg += detail
             if equal:
                 _queue_update(
                     plan, "codes", label, code_key=key, checkuenv=True, install=False

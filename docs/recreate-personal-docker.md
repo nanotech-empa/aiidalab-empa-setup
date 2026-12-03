@@ -62,20 +62,13 @@ verdi profile list
 ```
 
 Verify the new profile UUID and independent storage/services before proceeding.
-Install GitHub CLI and authenticate normally if selected private repositories
-need it; never copy a token or SSH directory from another instance.
 
-## Install the full app set from GitHub
+## Install the public app set from GitHub
 
-Run the [app installer](../scripts/install-empa-apps.py) as the notebook user in the
-new container's AiiDAlab terminal. It tracks each app's upstream `main` or `master`,
-prints the selected commits, and preserves the installed AiiDA and AiiDAlab versions.
-Configure Git access to the private EMPA repositories first.
+Run the app installer in the new container’s AiiDAlab terminal. It installs the standalone Assistant and Setup release candidates, prints the source commits, and preserves the installed AiiDA and AiiDAlab versions. Model Hamiltonians and its backend are on hold pending publication clearance.
 
 ```bash
-gh auth login --hostname github.com --git-protocol https
-gh auth setup-git
-curl -fL -o install-empa-apps.py https://raw.githubusercontent.com/nanotech-empa/aiidalab-empa-setup/main/scripts/install-empa-apps.py
+curl -fL -o install-empa-apps.py https://raw.githubusercontent.com/nanotech-empa/aiidalab-empa-setup/feature/per-computer-app-selection/scripts/install-empa-apps.py
 python install-empa-apps.py --dry-run
 ```
 
@@ -114,7 +107,7 @@ actual import origin separately. Use current canonical app sources; do not
 restore old working files, numbered notebooks or private runtime patches.
 
 The supported application set includes ORCA, Surfaces, Nanoribbons, Empa QE
-post-processing, PythTB and Model Hamiltonians, with the shared widgets and
+post-processing and PythTB, with the shared widgets and
 backend selections required by those apps. ELN/openBIS have separate modern
 sources and immutable legacy releases. Install the appropriate scientific
 plugins before registering their Codes. PythTB models, orbitals and Wannier
@@ -132,37 +125,19 @@ review-held upstream patches are not hidden installation prerequisites.
 
 ## Install the paired setup and shared assistant
 
-Use `main` from both `nanotech-empa/aiidalab-empa-setup` and
-`nanotech-empa/aiidalab-alps-files`; record the complete selected commits.
-The merged integration is tracked in
-[nanotech-empa/aiidalab-empa-setup#14](https://github.com/nanotech-empa/aiidalab-empa-setup/pull/14)
-and [nanotech-empa/aiidalab-alps-files#13](https://github.com/nanotech-empa/aiidalab-alps-files/pull/13).
-The catalog is schema 5: older consumers reject it before Apply. In the new
-instance terminal, install the setup directly from its merged branch:
+Install the Setup candidate with the notebook terminal.
 
-```console
-aiidalab install aiidalab-empa-setup@git+https://github.com/nanotech-empa/aiidalab-empa-setup@main
+```bash
+aiidalab install 'empa-setup@git+https://github.com/nanotech-empa/aiidalab-empa-setup.git@feature/per-computer-app-selection'
 ```
 
 Open **AiiDAlab Config App**, keep **Recommended for this Setup** under Configuration source, and use
 **Inspect updates** to download the paired catalog. No private working-directory
 snapshot is needed.
 
-For the shared chat, authenticate the new instance's GitHub CLI normally, then
-install the shared component before the app bindings. Do not copy credentials
-from an old container:
+Open **AI Assistant** on the standard Home and use **Settings** for provider login and model selection. The [Assistant installation guide](https://github.com/nanotech-empa/aiidalab-ai-assistant) covers individual installs.
 
-```console
-gh auth login --hostname github.com --git-protocol https
-gh auth setup-git
-python -m pip install 'git+https://github.com/nanotech-empa/aiidalab-ai-assistant.git@main'
-```
-
-For a manual installation, follow the assistant's
-[provider setup](https://github.com/nanotech-empa/aiidalab-ai-assistant#provider-setup-on-a-fresh-instance).
-
-Open the chat in a scientific app to edit its draft, or use the standalone
-AiiDAlab AI Support launcher. From either chat, ask to rerun a stored AiiDA
+Open the chat in a scientific app to edit its draft. From either chat, ask to rerun a stored AiiDA
 workflow using another stored molecule and give both PKs or UUIDs. Review the
 displayed input changes, then confirm to receive the new process identifier.
 To continue a CP2K NEB from its saved band, give the parent PK or UUID in Home.
@@ -170,8 +145,7 @@ Review the optimized replicas, replica grouping and scheduler allocation before
 confirming each continuation. For an editable draft, ask to open the Surfaces NEB form.
 In On-surface chemistry the chat reports the effective CP2K boundary settings
 and can apply the proposal on request. For Daint resource advice, specify the
-configured CP2K Code so the chat can inspect the site's launch settings. The private repository requires authorized
-account access. Install the scientific apps through the ordinary app manager,
+configured CP2K Code so the chat can inspect the site's launch settings. Install the scientific apps through the ordinary app manager,
 using their default branches and recording resolved commits. ORCA and PythTB
 already include the matching editor bindings; Surfaces/Nanoribbons use the same
 shared structure-manager tools. Native PythTB's unified-route merge is

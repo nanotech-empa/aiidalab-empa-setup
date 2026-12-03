@@ -1,10 +1,12 @@
 import asyncio
 import os
 import platform
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from html import escape
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 
 import ipywidgets as ipw
 import yaml
@@ -50,7 +52,7 @@ from empa_setup_utils.selection import selected_ssh_config
 from empa_setup_utils.session_password import SessionPassword
 from empa_setup_utils.ssh_onboarding import TiguKeyPreparation
 
-__version__ = "v2026.0215"
+__version__ = "v2026.0216"
 
 PAGE_FLOW = """<style>
 .output_scroll:has(.empa-setup), .output_subarea:has(.empa-setup),
@@ -193,7 +195,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.play_button.on_click(self.play_paused)
 
         self.subtitle = ipw.HTML("")
-        self.output = ipw.Output()
+        self.progress = ipw.VBox()
+        self.output = ipw.Output(layout=ipw.Layout(display="none"))
+        self.clear_button.layout.display = "none"
 
         self.config_widgets = (
             self.widgets_from_yaml(branch=self.config_branch_widget.value) or {}
@@ -236,6 +240,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 self.unmanaged_choices,
                 controls,
                 self.subtitle,
+                self.progress,
                 self.output,
             ]
         )
@@ -314,22 +319,6 @@ class ConfigAiiDAlabApp(ipw.VBox):
         else:
             self.paused_workchains.value = ""
         return some_paused, msg
-
-    def config_details_html(self):
-        metadata = self.config.get("_metadata", {})
-        if not metadata:
-            return ""
-
-        schema_version = metadata.get("schema_version", "unknown")
-        config_branch = metadata.get("config_branch", "unknown")
-        config_revision = metadata.get("config_revision", "unknown")
-        return (
-            "<small>"
-            f"Config schema: {schema_version}; "
-            f"branch: {config_branch}; "
-            f"config revision: {config_revision}"
-            "</small><br>"
-        )
 
     def play_paused(self, _):
         self.play_button.disabled = True
@@ -831,6 +820,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         return True
 
     def check_for_all_updates(self, _):
+        self._clear_progress()
         self.invalidate_plan()
         self.config = {}
         previous_apps = self.selected_applications()
@@ -902,9 +892,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             self.orca_status.value = "ORCA is included. Apply will obtain or verify the archive before installing the executable."
         elif "local_orca" in self.updates_needed.get("deferred", {}):
             self.orca_status.value = "⚠️ ORCA will be skipped. " + escape(self.updates_needed["deferred"]["local_orca"])
-        self.update_message.value = (
-            f"<b>{timestamp}</b>: {self.config_details_html()}{msg}"
-        )
+        self.update_message.value = msg
         # Check only affected resources, including long-lived or paused users.
         running, detail = unfinished_processes_for_computers(
             self.affected_computer_labels()
@@ -922,26 +910,74 @@ class ConfigAiiDAlabApp(ipw.VBox):
             running or not actions or bool(self.updates_needed.get("blocked"))
         )
 
-    def clear_output(self, _):
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        self.output.clear_output()
-        self.update_message.value = f"<b>{timestamp}</b>: ✅ Nothing to report"
+    def _clear_progress(self):
+        self.progress.children = ()
         self.subtitle.value = ""
-        self.paused_workchains.value = ""
-        self.start_button.disabled = True
+        self.clear_output(None)
+
+    def clear_output(self, _):
+        self.output.outputs = ()
+        self.output.layout.display = "none"
+        self.clear_button.layout.display = "none"
+
+    def _run_step(self, title, operation, *args, visible=False, success=bool):
+        row = ipw.HTML(f"{escape(title)} …") if visible else None
+        if row is not None:
+            self.progress.children += (row,)
+        with SpooledTemporaryFile(mode="w+", max_size=256 * 1024, encoding="utf-8") as log:
+            with redirect_stdout(log), redirect_stderr(log):
+                try:
+                    result = operation(*args)
+                    ok = success(result)
+                except Exception as error:
+                    print(f"{type(error).__name__}: {error}")
+                    self._show_step_error(title, log, row)
+                    raise
+            if not ok:
+                self._show_step_error(title, log, row)
+            elif row is not None:
+                row.value = f"{escape(title)} … Done"
+        return result
+
+    def _show_step_error(self, title, log, row):
+        if row is None:
+            row = ipw.HTML()
+            self.progress.children += (row,)
+        row.value = f"❌ {escape(title)} … Failed"
+        log.seek(0)
+        tail = ""
+        for chunk in iter(lambda: log.read(65536), ""):
+            tail = (tail + chunk)[-65536:]
+        self.output.append_stdout(f"{title}\n{tail.rstrip()}\n")
+        self.output.layout.display = ""
+        self.clear_button.layout.display = ""
+
+    def _install_task(self, task):
+        computer = task["computer"]
+        host = self.config["computers"][computer].get("display_name", computer)
+        name = task["name"].removeprefix("local_").removeprefix("tigu_").removeprefix("daint_")
+        name = name.removeprefix("modules_").removesuffix("_runtime")
+        labels = {"cp2k_spm": "CP2K and SPM tools", "orca_helpers": "ORCA helpers",
+                  "orca": "ORCA", "cp2k": "CP2K", "qe": "Quantum ESPRESSO",
+                  "ppafm": "PPAFM", "wannier90": "Wannier90", "pythtb": "PythTB"}
+        title = labels.get(name, name.replace("_", " ").capitalize())
+        return self._run_step(f"Installing {title} on {host}", execute_setup_tasks,
+                              [task], self.config, visible=True)
 
     def run_configuration(self, _):
         self.check = False
         self.start_button.disabled = True
         try:
             self._apply_configuration()
+        except Exception as error:
+            self.update_message.value = f"❌ Setup stopped. {escape(str(error))}. Inspect again before retrying."
         finally:
             self.orca_password.clear()
             self.check = True
             self.updates_needed = {}
 
     def _apply_configuration(self):
-        self.output.clear_output()
+        self._clear_progress()
         if "_selected_applications" in self.config and self.selected_applications() != self.config["_selected_applications"]:
             self.update_message.value = "App choices changed. Inspect again before applying."
             return
@@ -969,107 +1005,108 @@ class ConfigAiiDAlabApp(ipw.VBox):
         chosen = fresh.get("selection", {})
         computers = chosen.get("computers", [])
         self.subtitle.value = "<h3>Check SSH and selected runtimes</h3>"
-        with self.output:
-            if computers:
-                remote_computers = [
-                    key
-                    for key in computers
-                    if self.config["computers"][key]["setup"]["transport"]
-                    != "core.local"
-                ]
-                ssh_settings = selected_ssh_config(self.config, remote_computers)
-                if ssh_settings:
-                    update_ssh_config(config_path, ssh_settings)
-                if not set_ssh(
-                    self.config["computers"],
-                    computers,
-                    self.config.get("connection_guides", {}),
-                ):
-                    self.update_message.value = "❌ SSH check failed. Follow the diagnostic above and inspect again."
-                    return
-            requirements = code_runtimes(self.config, chosen.get("codes", []))
-            images = list(
-                dict.fromkeys(
-                    (item["host"], item["image"], item["view"], None)
-                    for item in requirements
-                    if item["image"]
-                )
-            )
-            if images and not manage_uenv_images(images):
-                self.update_message.value = "❌ uenv mount check failed before installation. See diagnostics and inspect again."
-                return
-            # A failed prerequisite can be deferred on an additive localhost install.
-            # Changes to existing resources must still pass the entire reviewed plan.
-            independent = bool(self.config.get("_automatic_codes") and computers) and all(
-                self.config["computers"][key]["setup"]["transport"] == "core.local"
+        if computers:
+            remote_computers = [
+                key
                 for key in computers
-            ) and not any(
-                update.get("hide") or update.get("rename")
-                for section in ("computers", "codes")
-                for update in fresh.get(section, {}).values()
+                if self.config["computers"][key]["setup"]["transport"]
+                != "core.local"
+            ]
+            ssh_settings = selected_ssh_config(self.config, remote_computers)
+            if ssh_settings:
+                self._run_step("Updating SSH settings", update_ssh_config, config_path, ssh_settings, success=lambda _: True)
+            if not self._run_step("Checking computer access", set_ssh,
+                self.config["computers"],
+                computers,
+                self.config.get("connection_guides", {}),
+            ):
+                self.update_message.value = "❌ SSH check failed. Review the diagnostic below and inspect again."
+                return
+        requirements = code_runtimes(self.config, chosen.get("codes", []))
+        images = list(
+            dict.fromkeys(
+                (item["host"], item["image"], item["view"], None)
+                for item in requirements
+                if item["image"]
             )
-            failed = {}
-            if fresh.get("install_skeaf") and not install_skeaf_plugins():
-                failed.update(dict.fromkeys(fresh["install_skeaf"], "SKEAF plugin installation failed."))
-            if fresh.get("acquire_orca"):
-                self.subtitle.value = "<h3>Acquire the licensed ORCA runtime</h3>"
-                reason = self._acquire_orca(self.config["variables"])
-                if reason:
-                    vendor = self.config["setup_tasks"]["local_orca_runtime"]["codes"]
-                    failed.update(dict.fromkeys(set(vendor) & set(chosen["codes"]), reason))
-            if failed and not independent:
-                self.update_message.value = "❌ " + escape(" ".join(dict.fromkeys(failed.values())))
+        )
+        if images and not self._run_step("Checking uenv mounts", manage_uenv_images, images):
+            self.update_message.value = "❌ uenv mount check failed before installation. See diagnostics and inspect again."
+            return
+        # A failed prerequisite can be deferred on an additive localhost install.
+        # Changes to existing resources must still pass the entire reviewed plan.
+        independent = bool(self.config.get("_automatic_codes") and computers) and all(
+            self.config["computers"][key]["setup"]["transport"] == "core.local"
+            for key in computers
+        ) and not any(
+            update.get("hide") or update.get("rename")
+            for section in ("computers", "codes")
+            for update in fresh.get(section, {}).values()
+        )
+        failed = {}
+        if fresh.get("install_skeaf") and not self._run_step("Installing SKEAF plugins", install_skeaf_plugins, visible=True):
+            failed.update(dict.fromkeys(fresh["install_skeaf"], "SKEAF plugin installation failed."))
+        if fresh.get("acquire_orca"):
+            self.subtitle.value = "<h3>Acquire the licensed ORCA runtime</h3>"
+            reason = self._run_step("Obtaining the ORCA archive", self._acquire_orca, self.config["variables"], visible=True, success=lambda reason: reason is None)
+            if reason:
+                vendor = self.config["setup_tasks"]["local_orca_runtime"]["codes"]
+                failed.update(dict.fromkeys(set(vendor) & set(chosen["codes"]), reason))
+        if failed and not independent:
+            self.update_message.value = "❌ " + escape(" ".join(dict.fromkeys(failed.values())))
+            return
+        self.subtitle.value = "<h3>Install and check selected runtimes</h3>"
+        if independent:
+            for task in fresh.get("tasks", []):
+                keys = (set(task.get("codes") or chosen["codes"]) & set(chosen["codes"])) - failed.keys()
+                if keys and not self._install_task(task):
+                    failed.update(dict.fromkeys(keys, f"Installer {task['name']} failed. See the log."))
+            for item in requirements:
+                key = item["code_key"]
+                if key not in failed and not self._run_step(f"Checking {key}", manage_uenv_images, [item]):
+                    failed[key] = "Executable or runtime check failed. See the log."
+        else:
+            if not all(self._install_task(task) for task in fresh.get("tasks", [])):
+                self.update_message.value = "❌ Supporting-file installation failed. Inspect again after resolving it."
                 return
-            self.subtitle.value = "<h3>Install and check selected runtimes</h3>"
-            if independent:
-                for task in fresh.get("tasks", []):
-                    keys = (set(task.get("codes") or chosen["codes"]) & set(chosen["codes"])) - failed.keys()
-                    if keys and not execute_setup_tasks([task], self.config):
-                        failed.update(dict.fromkeys(keys, f"Installer {task['name']} failed. See the log."))
-                for item in requirements:
-                    key = item["code_key"]
-                    if key not in failed and not manage_uenv_images([item]):
-                        failed[key] = "Executable or runtime check failed. See the log."
-            else:
-                if not execute_setup_tasks(fresh.get("tasks", []), self.config):
-                    self.update_message.value = "❌ Supporting-file installation failed. Inspect again after resolving it."
-                    return
-                if not manage_uenv_images(requirements):
-                    self.update_message.value = "❌ Runtime check failed. AiiDA registrations have not been changed. See diagnostics and inspect again."
-                    return
-            if "setup_tasks" not in self.config and not execute_custom_commands(
-                self.config
-            ):
-                self.update_message.value = (
-                    "❌ Additional installation commands failed."
-                )
+            if not self._run_step("Checking selected runtimes", manage_uenv_images, requirements):
+                self.update_message.value = "❌ Runtime check failed. AiiDA registrations have not been changed. See diagnostics and inspect again."
                 return
-            running, detail = unfinished_processes_for_computers(
-                self.affected_computer_labels()
+        if "setup_tasks" not in self.config and not self._run_step("Installing additional files", execute_custom_commands,
+            self.config
+        ):
+            self.update_message.value = (
+                "❌ Additional installation commands failed."
             )
-            if not inspected_revision_is_current(self.config) or running or (
-                self.config.get("_automatic_codes") and discover_applications(self.config) != self.config["_installed_applications"]
-            ):
-                self.update_message.value = (
-                    "Installation finished, but the configuration changed or affected work started. "
-                    "Registrations have not changed; inspect again. " + escape(detail)
-                )
-                return
-            self.subtitle.value = "<h3>Register selected computers and codes</h3>"
-            if not setup_computers(
-                fresh.get("computers", {}), self.config["computers"]
-            ):
-                self.update_message.value = "❌ Computer setup failed. Inspect the current state before retrying."
-                return
-            updates = fresh.get("codes", {})
-            if independent:
-                for label, update in updates.items():
-                    key = update["code_key"]
-                    if key not in failed and not setup_codes({label: update}, self.config)[0]:
-                        failed[key] = "AiiDA registration failed. See the log."
-            elif not setup_codes(updates, self.config)[0]:
-                self.update_message.value = "❌ Code setup failed. Inspect the current state before retrying."
-                return
+            return
+        running, detail = unfinished_processes_for_computers(
+            self.affected_computer_labels()
+        )
+        if not inspected_revision_is_current(self.config) or running or (
+            self.config.get("_automatic_codes") and discover_applications(self.config) != self.config["_installed_applications"]
+        ):
+            self.update_message.value = (
+                "Installation finished, but the configuration changed or affected work started. "
+                "Registrations have not changed; inspect again. " + escape(detail)
+            )
+            return
+        self.subtitle.value = "<h3>Register selected computers and codes</h3>"
+        if not self._run_step(
+            "Registering computers", setup_computers, fresh.get("computers", {}), self.config["computers"]
+        ):
+            self.update_message.value = "❌ Computer setup failed. Inspect the current state before retrying."
+            return
+        updates = fresh.get("codes", {})
+        if independent:
+            for label, update in updates.items():
+                key = update["code_key"]
+                if key not in failed and not self._run_step(
+                    f"Registering {label}", lambda: setup_codes({label: update}, self.config)[0]
+                ):
+                    failed[key] = "AiiDA registration failed. See the log."
+        elif not self._run_step("Registering selected codes", lambda: setup_codes(updates, self.config)[0]):
+            self.update_message.value = "❌ Code setup failed. Inspect the current state before retrying."
+            return
         deferred = {**fresh.get("deferred", {}), **failed}
         if deferred:
             count = len(set(chosen["codes"]) - failed.keys())

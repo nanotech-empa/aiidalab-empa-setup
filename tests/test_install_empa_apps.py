@@ -24,7 +24,8 @@ def installer():
 def test_optional_cli_is_selected_only_for_apply(
     installer, tmp_path, monkeypatch, with_codex, dry_run
 ):
-    monkeypatch.setattr(installer, "checkout", lambda *args: None)
+    sources = []
+    monkeypatch.setattr(installer, "checkout", lambda path, repo, ref: sources.append(repo))
     monkeypatch.setattr(installer.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: None)
     installed = []
@@ -37,6 +38,10 @@ def test_optional_cli_is_selected_only_for_apply(
         dry_run,
         with_codex=with_codex,
     )
+    assert "nanotech-empa/aiidalab-itensor-spectra" not in sources
+    assert "nanotech-empa/aiida-itensor-spin" not in sources
+    assert "nanotech-empa/aiidalab-ai-assistant" in sources
+
     assert installed == (
         [installer.codex_target("aarch64")] if with_codex and not dry_run else []
     )
