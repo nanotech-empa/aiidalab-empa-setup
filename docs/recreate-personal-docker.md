@@ -23,7 +23,7 @@ the distribution channel configured for their site. Apply fetches and checks
 the selected native archive and MPI runtime. Tigu is the single module-based target, including PythTB;
 Daint uses the maintained uenvs and excludes ORCA executables, Gaussian and PythTB.
 
-Use the merged default branches of this app and its paired catalog for the
+Use Setup v2026.0216 with the recommended catalog v2026.12.0 for the
 fresh-instance trial. Source integration and fresh-instance qualification are
 separate: preserve native/registration/scientific evidence independently. The maintained deployment/native recipes and administrator
 module instructions remain in the paired catalog; this UI does not change their
@@ -65,10 +65,10 @@ Verify the new profile UUID and independent storage/services before proceeding.
 
 ## Install the public app set from GitHub
 
-Run the app installer in the new container’s AiiDAlab terminal. It installs the standalone Assistant and Setup release candidates, prints the source commits, and preserves the installed AiiDA and AiiDAlab versions. Model Hamiltonians and its backend are on hold pending publication clearance.
+Run the app installer in the new container’s AiiDAlab terminal. It installs the standalone Assistant and Setup releases, prints the source commits, and preserves the installed AiiDA and AiiDAlab versions. Model Hamiltonians and its backend are on hold pending publication clearance.
 
 ```bash
-curl -fL -o install-empa-apps.py https://raw.githubusercontent.com/nanotech-empa/aiidalab-empa-setup/feature/per-computer-app-selection/scripts/install-empa-apps.py
+curl -fL -o install-empa-apps.py https://raw.githubusercontent.com/nanotech-empa/aiidalab-empa-setup/v2026.0216/scripts/install-empa-apps.py
 python install-empa-apps.py --dry-run
 ```
 
@@ -125,10 +125,10 @@ review-held upstream patches are not hidden installation prerequisites.
 
 ## Install the paired setup and shared assistant
 
-Install the Setup candidate with the notebook terminal.
+Install the Setup release with the notebook terminal.
 
 ```bash
-aiidalab install 'empa-setup@git+https://github.com/nanotech-empa/aiidalab-empa-setup.git@feature/per-computer-app-selection'
+aiidalab install 'empa-setup@git+https://github.com/nanotech-empa/aiidalab-empa-setup.git@v2026.0216'
 ```
 
 Open **AiiDAlab Config App**, keep **Recommended for this Setup** under Configuration source, and use
