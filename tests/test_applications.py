@@ -163,7 +163,7 @@ def test_shared_requirements_are_deduplicated_and_scoped_to_apps(discovery):
     tasks = installation_tasks(config, {"mac-localhost"}, keys)
     assert {task["name"] for task in tasks} == {
         "local_cp2k_spm_runtime",
-        "local_native_support",
+        "local_bader_runtime", "local_ppafm_runtime",
         "local_cube_render_runtime",
     }
     assert not any(
@@ -275,7 +275,7 @@ def test_normal_ui_has_one_tigu_and_no_deployment_code_or_path_controls(
         widget.all_codes_button not in tree and widget.all_computers_button not in tree
     )
     assert widget.play_button not in tree
-    assert [w.description for w in widget.computer_choices.children] == [
+    assert [w.description for w in widget.computer_checkboxes.values()] == [
         "Daint",
         "Localhost",
         "Tigu",
@@ -303,9 +303,65 @@ def test_installing_app_updates_automatic_choices_and_invalidates_review(
     install("model")
     widget.refresh_applications()
     widget.on_computers_change(None)
-    assert widget.code_selection.value == ("local_itensor_gs", "local_itensor_segment")
+    assert not widget.code_selection.value
     assert widget.start_button.disabled and not widget.updates_needed
-    assert "Model Hamiltonians" in widget.applications_summary.value
+    box = widget.app_checkboxes["mac-localhost"]["model"]
+    assert box.description == "Model Hamiltonians" and not box.value
+    box.value = True
+    assert widget.code_selection.value == ("local_itensor_gs", "local_itensor_segment")
+
+
+def test_independent_app_choices_scope_inspect_and_apply(automatic_widget, discovery, monkeypatch):
+    widget = automatic_widget
+    _, _, _, install = discovery
+    for app in ("orca", "surfaces", "nanoribbons"):
+        install(app)
+    monkeypatch.setattr(start, "check_repository", lambda **kw: (True, ""))
+    monkeypatch.setattr(start, "key_is_valid", lambda **kw: True)
+    monkeypatch.setattr(start, "unfinished_processes_for_computers", lambda *_: (False, ""))
+    monkeypatch.setattr(control, "aiida_computers", lambda: (True, "", set(), set()))
+    monkeypatch.setattr(control, "aiida_codes", lambda: (True, "", {("orca-6.1.1", "localhost", 111)}, set()))
+    monkeypatch.setattr(control, "check_ssh_config", lambda *a: (True, "", []))
+    monkeypatch.setattr(control, "get_local_commit", lambda: "fixture")
+    monkeypatch.setattr(control, "find_licensed_orca_archive", lambda *a: pytest.fail("Unexpected archive search"))
+    monkeypatch.setattr(start, "download_archive", lambda *a, **kw: pytest.fail("Unexpected vendor download"))
+    plugins = {spec["default_calc_job_plugin"] for spec in widget.catalog["codes"].values()}
+    monkeypatch.setattr(control, "entry_points", lambda **kw: [SimpleNamespace(name=p) for p in plugins])
+    widget.refresh_resource_choices(preserve=True)
+    local, tigu = "mac-localhost", "tigu-modules"
+    widget.app_checkboxes[local]["surfaces"].value = True
+    widget.orca_account.value = "unused"
+    widget.check_button.click()
+    old = widget.updates_needed
+    assert not widget.start_button.disabled
+    assert len(old["selection"]["codes"]) == 8
+    assert "orca-6.1.1@localhost" not in old["unmanaged"]["codes"]
+    assert not old["deferred"] and "acquire_orca" not in old
+    assert widget.orca_access.layout.display == "none"
+    widget.app_checkboxes[local]["nanoribbons"].value = True
+    assert widget.start_button.disabled and not widget.updates_needed
+    widget.check_button.click()
+    assert widget.updates_needed["selection"]["codes"] == old["selection"]["codes"]
+    assert widget.updates_needed["selection"]["applications"][local] == ["nanoribbons", "surfaces"]
+    widget.computer_checkboxes[tigu].value = True
+    widget.config_widgets["cscsuser"].value = "cpi"
+    widget.app_checkboxes[tigu]["orca"].value = True
+    widget.check_button.click()
+    plan = widget.updates_needed
+    assert plan["selection"]["applications"] == {local: ["nanoribbons", "surfaces"], tigu: ["orca"]}
+    expected = set(old["selection"]["codes"]) | applications.codes_for_applications(widget.catalog, ["orca"], [tigu])
+    assert set(plan["selection"]["codes"]) == expected
+    assert "acquire_orca" not in plan and not plan["deferred"]
+    widget.computer_checkboxes[tigu].value = False
+    widget.check_button.click()
+    calls, registered = [], []
+    monkeypatch.setattr(start, "execute_setup_tasks", lambda tasks, cfg: calls.extend(t["name"] for t in tasks) or True)
+    monkeypatch.setattr(start, "manage_uenv_images", lambda items: True)
+    monkeypatch.setattr(start, "setup_computers", lambda *a: True)
+    monkeypatch.setattr(start, "setup_codes", lambda items, cfg: (registered.extend(v["code_key"] for v in items.values()) or True, []))
+    widget.start_button.click()
+    assert sorted(registered) == old["selection"]["codes"]
+    assert calls == [task["name"] for task in old["tasks"]]
 
 
 def test_app_changes_before_apply_cannot_reach_installers(
@@ -421,6 +477,9 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     plugins.difference_update({"skeaf.skeaf", "skeaf.wan2skeaf"})
     monkeypatch.setattr(control, "get_local_commit", lambda: "paired-catalog")
     widget = automatic_widget
+    widget.check_button.click()
+    assert widget.start_button.disabled and "Select at least one app" in widget.update_message.value
+    widget.select_all_buttons["mac-localhost"].click()
     widget.check_button.click()
     plan = widget.updates_needed
     assert plan["install_skeaf"] == ["local_skeaf", "local_wan2skeaf"]

@@ -195,6 +195,8 @@ def test_fresh_widget_installs_missing_plugins_and_registers_executables(
     widget = start.ConfigAiiDAlabApp()
     try:
         assert not checkout.exists() and widget.config_branch_widget.value == repo_utils.PAIRED_SOURCE
+        widget.check_button.click()  # Load the catalog and discover installed apps.
+        widget.app_checkboxes["mac-localhost"]["fixture"].value = True
         ids = []
         for attempt in range(2):
             widget.check_button.click()

@@ -81,6 +81,38 @@ def inspect(config, tmp_path, **kwargs):
     return plan
 
 
+def test_retained_complete_support_and_other_apps_keep_their_codes(context, tmp_path):
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from empa_setup_utils.runtime_metadata import verified_code_metadata
+    from empa_setup_utils.retained_runtimes import use_retained_codes
+
+    config, _, _, _ = context
+    exe = tmp_path / "legacy/bin/bader"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"previous runtime")
+    marker = exe.parent.parent / "empa-runtime.json"
+    marker.write_text(json.dumps({"recipe_sha256": "full-lock", "status": "INSTALLED_AND_CHECKED",
+                                 "prefix": str(marker.parent),
+                                 "verified_files": {"bin/bader": hashlib.sha256(exe.read_bytes()).hexdigest()}}))
+    config["codes"]["bader"] = {**config["codes"]["managed"], "label": "bader", "filepath_executable": "/new/bin/bader"}
+    config["applications"]["surfaces"] = {"title": "Surfaces", "codes": ["bader"]}
+    config["_installed_applications"]["surfaces"] = {"title": "Surfaces"}
+    config["_selected_applications"] = {"local": ["surfaces"]}
+    config["retained_support"] = {"local": {"computer": "local", "receipt": str(marker), "recipe_sha256": "full-lock",
+                                            "codes": {"bader": {"filepath_executable": str(exe)}}}}
+    config["setup_tasks"]["split-bader"] = {"computer": "local", "codes": ["bader"]}
+    plan = inspect(config, tmp_path)
+    assert not plan["tasks"] and not plan["unmanaged"]["codes"]
+    selected = use_retained_codes(config, plan["retained_codes"])["codes"]["bader"]
+    assert Path(selected["filepath_executable"]) == exe and verified_code_metadata(selected) == {}
+    exe.write_bytes(b"changed runtime")
+    with pytest.raises(ValueError, match="differs"):
+        verified_code_metadata(selected)
+
+
 def test_incompatible_existing_code_is_kept_until_explicit_hide(context, tmp_path):
     config, pk, uuid, calc_pk = context
     original = deepcopy(config)

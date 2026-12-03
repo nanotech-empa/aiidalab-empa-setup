@@ -13,12 +13,16 @@ from .aiida_and_ssh_utils import (
     check_ssh_config,
     compare_code_configuration,
     compare_computer_configuration,
+    run_command,
     setup_aiida_code,
     setup_aiida_computer,
 )
 from .calcjob_plugins import SKEAF_PLUGINS
 from .configuration import load_config_bundle, resolve_variables
-from .applications import codes_for_applications, find_licensed_orca_archive, prepare_applications
+from .applications import (
+    codes_for_applications, find_licensed_orca_archive, prepare_applications,
+    requested_codes, requires_orca_archive,
+)
 from .orca_download import cache_path
 from .external_codes import external_codes_html, inspect_external_codes
 from .readiness import (
@@ -37,6 +41,7 @@ from .repo_utils import (
     pull_latest_changes,
     switch_config_branch,
 )
+from .retained_runtimes import retained_support_codes, use_retained_codes
 from .selection import installation_tasks, select_resources
 
 SUPPORTED_SCHEMA_VERSION = 5
@@ -106,6 +111,7 @@ def get_config(
     install_local_runtimes=True,
     automatic_codes=False,
     orca_download_available=False,
+    selected_applications=None,
 ):
     """Render the configuration already on disk without fetching or switching Git."""
     file_path = file_path or configuration_file
@@ -146,7 +152,12 @@ def get_config(
     if automatic_codes:
         try:
             prepare_applications(data)
-            if (selected_computers is None or "mac-localhost" in selected_computers) and "orca" in data["_installed_applications"]:
+            if selected_applications is not None:
+                data["_selected_applications"] = {
+                    key: sorted(set(apps)) for key, apps in selected_applications.items()
+                }
+            computers = data["computers"] if selected_computers is None else selected_computers
+            if requires_orca_archive(data, requested_codes(data, computers)):
                 find_licensed_orca_archive(data)
                 if install_local_runtimes and variables.get("local_orca_archive_name") and not variables.get("local_orca_archive") and not (Path(variables["local_orca_root"]) / "orca").is_file():
                     target = cache_path(variables)
@@ -320,7 +331,7 @@ def process_aiida_configuration(
         )
         deferred = {}
         if config.get("_automatic_codes"):
-            requested = codes_for_applications(config, config["_installed_applications"], computers)
+            requested = requested_codes(config, computers)
             for key in sorted(requested - codes):
                 deferred[key] = "No matching native recipe for this platform."
         vendor_codes = {
@@ -352,8 +363,14 @@ def process_aiida_configuration(
                 else:
                     deferred[key] = f"Missing AiiDA calculation plugin {plugin}."
             codes = codes - deferred.keys()
-        tasks = installation_tasks(config, computers, codes)
-    except (KeyError, TypeError, ValueError) as error:
+        status, computer_msg, active_computers, inactive_computers = aiida_computers()
+        codes_ok, code_msg, active_codes, inactive_codes = aiida_codes()
+        if not (status and codes_ok):
+            return False, computer_msg + code_msg, {}
+        retained = retained_support_codes(config, codes, active_computers, active_codes, run_command)
+        config = use_retained_codes(config, retained)
+        tasks = installation_tasks(config, computers, codes - retained.keys())
+    except (KeyError, OSError, TypeError, ValueError) as error:
         return False, f"❌ {escape(str(error))}<br>", {}
     selected = {key: config["computers"][key] for key in computers}
     plan = {
@@ -363,10 +380,14 @@ def process_aiida_configuration(
         "unmanaged": {"computers": [], "codes": {}},
         "blocked": [],
     }
+    if retained:
+        plan["retained_codes"] = retained
     if install_skeaf:
         plan["install_skeaf"] = install_skeaf
     if config.get("_automatic_codes"):
         plan["applications"] = config["_installed_applications"]
+        if "_selected_applications" in config:
+            plan["selection"]["applications"] = config["_selected_applications"]
         if config.get("_acquire_orca") and vendor_codes & codes:
             plan["acquire_orca"] = True
     remote_selected = {
@@ -377,10 +398,6 @@ def process_aiida_configuration(
     config_ok, msg, config_hosts = check_ssh_config(Path(config_path), remote_selected, config.get("ssh_config", {}))
     if not config_ok:
         plan["ssh_config"] = {"rename": True, "hosts": config_hosts}
-    status, computer_msg, active_computers, inactive_computers = aiida_computers()
-    codes_ok, code_msg, active_codes, inactive_codes = aiida_codes()
-    if not (status and codes_ok):
-        return False, msg + computer_msg + code_msg, {}
 
     providers, external_pks = inspect_external_codes(
         config, active_codes, inactive_codes, active_computers, computers
@@ -546,7 +563,12 @@ def process_aiida_configuration(
                 name = defined[update['computer_key']].get('display_name', label)
             msg += f"⬜ {action}: {escape(name)}<br>"
     if config.get("_automatic_codes"):
-        msg += f"⬜ Configure {len(codes)} required code registrations and {len(tasks)} supporting runtimes for the detected apps.<br>"
+        msg += f"⬜ Configure {len(codes)} required code registrations and {len(tasks)} supporting runtimes for the selected apps.<br>"
+        for computer, apps in plan["selection"].get("applications", {}).items():
+            computer_name = defined[computer].get("display_name", computer)
+            titles = ", ".join(config["applications"][app]["title"] for app in apps)
+            labels = sorted(config["codes"][key]["label"] for key in codes if config["codes"][key]["computer"] == computer)
+            msg += f"<b>{escape(computer_name)}</b> ({escape(titles)}): {escape(', '.join(labels)) or 'No managed codes'}.<br>"
     else:
         for task in tasks:
             msg += f"⬜ Install supporting files: {escape(task['name'])}<br>"

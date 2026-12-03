@@ -99,8 +99,9 @@ def verified_remote_provider(config, runner):
     if not spec:
         return {}
     probe = (
-        "import hashlib,pathlib,runpy,sys; "
-        "p=pathlib.Path(sys.argv.pop(1)); h=sys.argv.pop(1); "
+        "import hashlib,json,pathlib,runpy,sys; "
+        "choices=json.loads(sys.argv.pop(1)); "
+        "p,h=next((pathlib.Path(p),h) for p,h in choices if pathlib.Path(p).is_file()); "
         "assert hashlib.sha256(p.read_bytes()).hexdigest()==h, 'Module checker changed'; "
         "runpy.run_path(str(p),run_name='__main__')"
     )
@@ -108,8 +109,10 @@ def verified_remote_provider(config, runner):
         "python3",
         "-c",
         probe,
-        spec["checker"],
-        spec["checker_sha256"],
+        json.dumps([(spec["checker"], spec["checker_sha256"])] + (
+            [(spec["previous_checker"]["path"], spec["previous_checker"]["sha256"])]
+            if spec.get("previous_checker") else []
+        )),
         "--root",
         spec["root"],
         "--module-root",

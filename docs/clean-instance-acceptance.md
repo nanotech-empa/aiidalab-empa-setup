@@ -1,7 +1,7 @@
 # Clean-instance acceptance
 
 Use the matching schema5 setup/catalog pair. First test with no scientific app:
-no Code/runtime installer should be planned. Install one supported app, inspect
+no Code/runtime installer should be planned. Install one supported app, tick it under the chosen computer, inspect
 again, and compare the automatically selected requirements to applications.yml.
 Then combine apps and verify shared helpers are selected once. A backend alone
 must not count as a frontend; a QE property plugin needs its installed QE host.
@@ -35,7 +35,7 @@ home, profile, database, repository, broker, secrets or old dirty source tree.
    must be displayed; old consumers must refuse it before any Apply.
 3. Opening setup reads the cache only. **Inspect updates** may obtain/synchronize
    the selected configuration; changing the branch alone must not fetch.
-4. Install the QE app and QE-PP property plugin, then choose **Localhost**. The PythonJob requirement is detected automatically.
+4. Install the QE app and QE-PP property plugin, then select the property under **Localhost**. The PythonJob requirement is detected automatically.
    Leave CSCS credentials unset. Inspect/Apply must use core.local/core.direct
    without SSH or remote installation tasks. Record the new Code/Computer UUIDs.
 5. Set the local MPI/memory values to the actual container budget. Verify the
@@ -45,7 +45,7 @@ home, profile, database, repository, broker, secrets or old dirty source tree.
 
 ## Real installation, one family at a time
 
-Install the corresponding app before Inspect. A preinstalled program
+Select the installed app under the target computer before Inspect. A preinstalled program
 cannot stand in for this part. Record each recipe ID/hash, official artifact
 identities, prefix, logs and completed receipt. No task for another family or
 remote computer may run.

@@ -63,7 +63,7 @@ def rendered(monkeypatch, arch="aarch64", **kwargs):
         ),
         (["local_orca", "local_orca_plot"], ["local_orca_runtime"]),
         (["local_orca_tools", "local_orca_dyson"], ["local_orca_helpers"]),
-        (["local_bader", "local_ppafm", "local_critic2"], ["local_native_support"]),
+        (["local_bader", "local_ppafm", "local_critic2"], ["local_bader_runtime", "local_ppafm_runtime", "local_critic2_runtime"]),
     ],
 )
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
@@ -78,6 +78,36 @@ def test_selected_real_catalog_has_only_its_own_tasks(
     for code in codes:
         assert config["codes"][code]["filepath_executable"].startswith("/")
         assert "{" not in config["codes"][code]["filepath_executable"]
+
+
+def test_selected_tigu_support_module_reuses_legacy_paths_only_when_present(monkeypatch):
+    from empa_setup_utils.retained_runtimes import retained_support_codes, use_retained_codes
+
+    ok, message, config = control.get_config(
+        file_path=CATALOG, deployment="personal", selected_computers=["tigu-modules"],
+        computer_grants={"tigu-modules": "free"}, config_widgets={"cscsuser": SimpleNamespace(value="cpi")},
+    )
+    assert ok, message
+    key = "tigu_module_bader"
+    computer = config["computers"]["tigu-modules"]["setup"]["label"]
+    def found(command):
+        assert command[0] == "ssh" and "receipts/support.json" in command[-1]
+        return "present", True
+    kept = retained_support_codes(config, {key}, {computer}, set(), found)
+    old = use_retained_codes(config, kept)["codes"][key]
+    assert old["runtime_provider"]["family"] == "support"
+    assert old["filepath_executable"].endswith("/support-20261116-4e038d5cf9/bin/bader")
+    assert not installation_tasks(config, {"tigu-modules"}, {key} - kept.keys())
+    assert not retained_support_codes(config, {key}, {computer}, set(), lambda _: ("absent", True))
+    assert config["codes"][key]["runtime_provider"]["family"] == "bader"
+
+
+def test_selected_apps_cannot_run_unscoped_support_from_an_older_catalog(monkeypatch):
+    config = rendered(monkeypatch)
+    config["_selected_applications"] = {"mac-localhost": ["surfaces"]}
+    config["setup_tasks"] = {"local_native_support": {"computer": "mac-localhost", "codes": ["local_bader", "local_critic2"]}}
+    with pytest.raises(ValueError, match="entire support bundle"):
+        installation_tasks(config, {"mac-localhost"}, {"local_bader"})
 
 
 def test_existing_programs_mode_skips_only_local_installers(monkeypatch):
@@ -133,7 +163,7 @@ def test_invalid_paths_and_resources_fail_at_inspection(monkeypatch, setting, va
         ("tigu_module_cp2k", "cp2k"),
         ("tigu_module_block2", "block2"),
         ("tigu_module_itensor_gs", "model"),
-        ("tigu_module_phonopy", "support"),
+        ("tigu_module_phonopy", "phonopy"),
         ("tigu_module_orca", "orca"),
         ("tigu_module_pythonjob", "python"),
         ("tigu_module_pythtb", "pythtb"),
@@ -285,7 +315,7 @@ def test_critic2_source_tag_banner_and_receipt_qualify_together(monkeypatch, tmp
     original = rendered(monkeypatch)["codes"]["local_critic2"]
     source = json.loads(
         (
-            Path(CATALOG).parent / "runtime-recipes/local-support-linux-aarch64.json"
+            Path(CATALOG).parent / "runtime-recipes/support-aarch64/critic2.json"
         ).read_text()
     )
     assert (
@@ -293,7 +323,7 @@ def test_critic2_source_tag_banner_and_receipt_qualify_together(monkeypatch, tmp
         == hashlib.sha256(
             (
                 Path(CATALOG).parent
-                / "runtime-recipes/local-support-linux-aarch64.json"
+                / "runtime-recipes/support-aarch64/critic2.json"
             ).read_bytes()
         ).hexdigest()
     )

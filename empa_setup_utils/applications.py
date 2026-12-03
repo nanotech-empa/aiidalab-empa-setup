@@ -88,6 +88,30 @@ def codes_for_applications(config, applications, computers):
     return result
 
 
+def codes_for_computer_choices(config, choices):
+    """Combine requirements for each computer's own chosen applications."""
+    codes = set()
+    for computer, apps in choices.items():
+        codes.update(codes_for_applications(config, apps, [computer]))
+    return codes
+
+
+def requested_codes(config, computers):
+    choices = config.get("_selected_applications")
+    if choices is None:
+        return codes_for_applications(config, config["_installed_applications"], computers)
+    if set(choices) != set(computers):
+        raise ValueError("The selected computers changed. Inspect again.")
+    if any(set(apps) - config["_installed_applications"].keys() for apps in choices.values()):
+        raise ValueError("The selected apps are no longer installed. Inspect again.")
+    return codes_for_computer_choices(config, choices)
+
+
+def requires_orca_archive(config, codes):
+    vendor_codes = config.get("setup_tasks", {}).get("local_orca_runtime", {}).get("codes", ["local_orca"])
+    return bool(set(vendor_codes).intersection(codes))
+
+
 def prepare_applications(config, applications=None):
     """Bind a plain discovery snapshot to a rendered automatic setup plan."""
     if not config.get("applications"):
@@ -104,9 +128,7 @@ def prepare_applications(config, applications=None):
 def find_licensed_orca_archive(config, work_path=None):
     """Find only the exact reviewed vendor archive in the user's Files/Work area."""
     variables = config.get("variables", {})
-    if "orca" not in config.get("_installed_applications", {}) or variables.get(
-        "local_orca_archive"
-    ):
+    if variables.get("local_orca_archive"):
         return
     work = Path(work_path) if work_path is not None else Path.home() / "work"
     expected = variables.get("local_orca_archive_sha256")

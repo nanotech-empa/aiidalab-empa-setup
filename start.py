@@ -19,7 +19,7 @@ from empa_setup_utils.aiida_and_ssh_utils import (
     unfinished_processes_for_computers,
     update_ssh_config,
 )
-from empa_setup_utils.applications import codes_for_applications, discover_applications
+from empa_setup_utils.applications import codes_for_computer_choices, discover_applications, requires_orca_archive
 from empa_setup_utils.calcjob_plugins import install_skeaf_plugins
 from empa_setup_utils.configuration import load_config_bundle
 from empa_setup_utils.connection_help import connection_guide, connection_help_html
@@ -45,6 +45,7 @@ from empa_setup_utils.repo_utils import (
     get_local_commit,
     preferred_catalog_source,
 )
+from empa_setup_utils.retained_runtimes import use_retained_codes
 from empa_setup_utils.selection import selected_ssh_config
 from empa_setup_utils.session_password import SessionPassword
 from empa_setup_utils.ssh_onboarding import TiguKeyPreparation
@@ -86,6 +87,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.updates_needed = {}
         self.installed_applications = {}
         self.applications_summary = ipw.HTML()
+        self.app_checkboxes = {}
+        self.app_groups = {}
+        self.select_all_buttons = {}
         self.orca_provider = ipw.Dropdown(
             description="ORCA download account", style={"description_width": "initial"},
             options=[("FACCTs Customer Downloads", "faccts"), ("ORCA Forum", "forum")],
@@ -218,12 +222,12 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 self.paused_workchains,
                 self.update_message,
                 self.source_options,
-                self.applications_summary,
                 self.selectors,
                 ipw.HTML(
-                    "<b>Where will you run your apps?</b><br>Required codes are selected automatically from installed apps. Unselected computers and existing calculations are kept."
+                    "<b>Where will you run your apps?</b><br>Choose a computer, then select the installed apps you want to configure there."
                 ),
                 self.computer_choices,
+                self.applications_summary,
                 self.orca_access,
                 self.account_selectors,
                 self.connection_help,
@@ -392,8 +396,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             else tuple(key for key in eligible if self.catalog['computers'][key]['setup'].get('transport') == 'core.local')
         )
         self.computer_selection.observe(self.on_computers_change, names="value")
-        self._build_computer_choices(eligible)
-        self.refresh_applications()
+        self.refresh_applications(rebuild=True)
         self.on_computers_change(None)
         if preserve and not self.catalog.get("applications"):
             self.code_selection.value = tuple(
@@ -431,8 +434,13 @@ class ConfigAiiDAlabApp(ipw.VBox):
                    for key in self.computer_selection.value)
 
     def _build_computer_choices(self, eligible):
-        previous = self.computer_checkboxes
+        previous = self.computer_choices.children
+        previous_apps = self.app_checkboxes
         self.computer_checkboxes = {}
+        self.app_checkboxes = {}
+        self.app_groups = {}
+        self.select_all_buttons = {}
+        rows = []
         for key in eligible:
             widget = ipw.Checkbox(
                 description=self.catalog["computers"][key].get("display_name", key),
@@ -441,26 +449,67 @@ class ConfigAiiDAlabApp(ipw.VBox):
             )
             widget.observe(self._computer_choice_changed, names="value")
             self.computer_checkboxes[key] = widget
-        self.computer_choices.children = tuple(self.computer_checkboxes.values())
-        for widget in previous.values():
+            rows.append(widget)
+            boxes = {}
+            for app, info in self.installed_applications.items():
+                old = previous_apps.get(key, {}).get(app)
+                box = ipw.Checkbox(description=info["title"], value=bool(old and old.value), indent=False)
+                box.observe(self._application_choice_changed, names="value")
+                boxes[app] = box
+            self.app_checkboxes[key] = boxes
+            button = ipw.Button(description="Select all", disabled=not boxes)
+            button.on_click(lambda _, computer=key: self._select_all_apps(computer))
+            self.select_all_buttons[key] = button
+            group = ipw.VBox([*boxes.values(), button], layout=ipw.Layout(margin="0 0 8px 24px"))
+            self.app_groups[key] = group
+            rows.append(group)
+        self.computer_choices.children = tuple(rows)
+        for widget in previous:
+            for child in getattr(widget, "children", ()):
+                child.close()
             widget.close()
+
+    def selected_applications(self):
+        return {
+            key: sorted(app for app, box in self.app_checkboxes[key].items() if box.value)
+            for key in self.computer_selection.value
+        }
+
+    def _select_all_apps(self, computer):
+        for box in self.app_checkboxes[computer].values():
+            box.value = True
+
+    def _application_choice_changed(self, _):
+        self.deactivate_computers.clear()
+        self.deactivate_codes.clear()
+        self.unmanaged_choices.children = ()
+        self.refresh_code_choices()
+        self.update_message.value = "App selection changed. Click Inspect updates to review it."
 
     def _computer_choice_changed(self, _):
         if not self._updating_computer_choices:
             self.computer_selection.value = tuple(key for key, widget in self.computer_checkboxes.items() if widget.value)
 
-    def refresh_applications(self):
-        self.installed_applications = discover_applications(self.catalog)
-        titles = [escape(data["title"]) for data in self.installed_applications.values()]
+    def refresh_applications(self, rebuild=False):
+        installed = discover_applications(self.catalog)
+        if rebuild or self.installed_applications != installed:
+            self.installed_applications = installed
+            self._build_computer_choices(self.computer_selection.options)
+            self.invalidate_plan()
         self.applications_summary.value = (
-            "<b>Installed apps:</b> " + ", ".join(titles) + ".<br>Software requirements are managed automatically."
-            if titles else
-            "<b>No supported scientific apps detected.</b><br>Install the apps you want to use; their code requirements will then be included automatically."
+            "" if installed or not self.catalog else
+            "<b>No supported scientific apps detected.</b> Install an app and inspect again."
         )
 
     def on_computers_change(self, _):
-        self.invalidate_plan()
         self.refresh_connection_help()
+        for key, group in self.app_groups.items():
+            group.layout.display = "" if key in self.computer_selection.value and self.installed_applications else "none"
+        self.refresh_code_choices()
+        self._update_computer_fields()
+
+    def refresh_code_choices(self):
+        self.invalidate_plan()
         options = tuple(
             key
             for key, data in self.catalog.get("codes", {}).items()
@@ -471,21 +520,23 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.code_selection.options = options
         self.requirements_error = ""
         try:
-            required = codes_for_applications(self.catalog, self.installed_applications, self.computer_selection.value) if self.catalog.get("applications") else set(options)
+            required = codes_for_computer_choices(self.catalog, self.selected_applications()) if self.catalog.get("applications") else set(options)
         except ValueError as error:
             self.requirements_error = str(error)
             required = set()
             self.update_message.value = "Cannot prepare app requirements: " + escape(str(error))
         self.code_selection.value = tuple(key for key in options if key in required)
         variables = self.catalog.get("variables", {})
-        local_orca = "local_orca" in self.code_selection.value
+        local_orca = requires_orca_archive(self.catalog, self.code_selection.value)
         show_access = local_orca and not (Path(variables.get("local_orca_root", "/")) / "orca").is_file()
         self.orca_access.layout.display = "" if show_access else "none"
         self.orca_download_button.layout.display = "" if variables.get("local_orca_archive_name") else "none"
         for field in (self.orca_provider, self.orca_account, self.orca_password):
             field.layout.display = "none" if site_source() or not variables.get("local_orca_archive_name") else ""
-        if not show_access and self.orca_password.value:
-            self.orca_password.clear()
+        if not show_access:
+            self.orca_status.value = ""
+            if self.orca_password.value:
+                self.orca_password.clear()
         if show_access:
             if not variables.get("local_orca_archive_name"):
                 self.orca_help.value = (
@@ -508,6 +559,8 @@ class ConfigAiiDAlabApp(ipw.VBox):
                     "Setup downloads the matching program on Apply and configures MPI and AiiDA. "
                     "You can also download the archive here first. Apply reuses the verified file."
                 )
+
+    def _update_computer_fields(self):
         self._updating_computer_choices = True
         try:
             for key, widget in self.computer_checkboxes.items():
@@ -609,7 +662,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.invalidate_plan()
         if not self.synchronize_for_inspection():
             return
-        if "local_orca" not in self.code_selection.value:
+        self.refresh_applications()
+        self.on_computers_change(None)
+        if not requires_orca_archive(self.catalog, self.code_selection.value):
             return
         self.orca_download_button.disabled = True
         try:
@@ -643,6 +698,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             "branch": self.config_branch_widget.value,
             "deployment": self.deployment.value,
             "automatic_codes": True,
+            "selected_applications": self.selected_applications(),
             "orca_download_available": bool(site_source() or (self.orca_account.value.strip() and self.orca_password.value)),
             "install_local_runtimes": self.install_local_runtimes.value,
             "selected_computers": self.computer_selection.value,
@@ -777,11 +833,19 @@ class ConfigAiiDAlabApp(ipw.VBox):
     def check_for_all_updates(self, _):
         self.invalidate_plan()
         self.config = {}
+        previous_apps = self.selected_applications()
         if not self.synchronize_for_inspection():
             return
         self.refresh_applications()
         self.on_computers_change(None)
         if self.requirements_error:
+            return
+        selected = self.selected_applications()
+        if any(set(apps) - set(selected.get(key, ())) for key, apps in previous_apps.items()):
+            self.update_message.value = "A selected app is no longer available. Review your choices and inspect again."
+            return
+        if self.catalog.get("applications") and any(not apps for apps in selected.values()):
+            self.update_message.value = "Select at least one app for each chosen computer, then inspect again."
             return
         if any(
             widget.value == "select"
@@ -803,7 +867,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             self.update_message.value = f"<b>{timestamp}</b>: {msg}"
             return
         if (
-            "local_orca" in self.code_selection.value
+            requires_orca_archive(self.config, self.code_selection.value)
             and self.install_local_runtimes.value
             and self.config["variables"].get("local_orca_archive_name")
             and not self.config["variables"].get("local_orca_archive")
@@ -878,6 +942,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
 
     def _apply_configuration(self):
         self.output.clear_output()
+        if "_selected_applications" in self.config and self.selected_applications() != self.config["_selected_applications"]:
+            self.update_message.value = "App choices changed. Inspect again before applying."
+            return
         if self.config.get("_automatic_codes") and discover_applications(self.config) != self.config["_installed_applications"]:
             self.update_message.value = "Installed apps changed. Inspect again before applying."
             return
@@ -898,6 +965,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         ):
             self.update_message.value = "Configuration changed or work is unfinished. Inspect again before applying."
             return
+        self.config = use_retained_codes(self.config, fresh.get("retained_codes", {}))
         chosen = fresh.get("selection", {})
         computers = chosen.get("computers", [])
         self.subtitle.value = "<h3>Check SSH and selected runtimes</h3>"

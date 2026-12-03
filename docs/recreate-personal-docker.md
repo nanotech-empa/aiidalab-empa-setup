@@ -5,11 +5,11 @@ Install the scientific apps using the script below or AiiDAlab's app manager, th
 property plugins. Choose Localhost, Tigu and/or Daint and the required accounts;
 there is no Code or runtime-path selector. The native Localhost recipes target
 Linux ARM64 and Intel/AMD x86-64 inside Docker. On either CPU, select Localhost,
-set its CPU/memory budget, then Inspect and review before Apply. Setup selects
+tick the apps to configure there, set its CPU/memory budget, then Inspect and review before Apply. Setup selects
 the native packages and compiler recipes for the Linux container.
 
-Only the installed apps' required Codes and scoped supporting recipes are planned.
-Install another app and inspect again to add its requirements. Existing matching
+Setup plans the required Codes and supporting recipes for the apps selected on each computer.
+Select another installed app and inspect again to add its requirements. Existing matching
 programs are verified and reused. Unexpected registrations default to Keep; hide
 only explicit choices, with renaming only to free a required replacement label.
 All scientific records and provenance remain. A changed app set, catalog revision
@@ -186,7 +186,7 @@ XPS research branches are outside this installation.
 
 1. Install the intended scientific app through the ordinary AiiDAlab app manager.
 2. Open setup, select the reviewed catalog under Configuration source, and keep
-   Localhost selected. Deployment and code requirements are determined automatically.
+   Localhost selected. Tick the intended app under Localhost.
 3. Inspect. Only that app's required programs/registrations may be planned; missing
    backend plugins are reported, not replaced with fake Codes. No SSH is used locally.
 4. Set the local CPU/memory budget and review the plan. Existing computer replacement

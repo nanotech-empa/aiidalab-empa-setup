@@ -123,6 +123,7 @@ def test_personal_configuration_creates_local_computer_and_code_without_ssh(
     })
     widget = start.ConfigAiiDAlabApp()
     try:
+        widget.app_checkboxes["mac-localhost"]["fixture"].value = True
         assert widget.runtime_settings["local_default_mpi"].value == "8"
         memory = widget.runtime_settings["local_memory_kib"]
         assert memory.description == "Local memory (GiB)" and memory.value == "16"

@@ -40,7 +40,7 @@ selected ALPS branch, preserves compatible choices and builds a plan from that
 revision. A failed sync stops inspection. **Apply updates** uses the inspected
 revision without fetching; if another session changes the local Git revision,
 reinspection is required. On a new instance, **Recommended for this Setup** selects the tested catalog
-revision. Inspect downloads it and proposes codes for the installed apps. The
+revision. Inspect downloads it and shows the installed apps available for selection. The
 panel displays the Setup revision and the catalog revision. An existing custom
 catalog branch remains selectable.
 
@@ -86,9 +86,11 @@ SSH, and shell command helpers live in `empa_setup_utils/aiida_and_ssh_utils.py`
 
 Install the scientific apps you want to use, then open this setup app. It detects
 actual app entry points and installed QE property plugins; backend packages alone
-do not select an app. Choose **Localhost**, **Tigu** and/or **Daint**, and the needed
-accounts. **Inspect updates** shows a plan for those apps; **Apply updates** runs
-only their supporting recipes, verifies them and registers their required Codes.
+do not select an app. Choose **Localhost**, **Tigu** or **Daint** and tick the apps you want
+under each computer. All app boxes start empty. **Select all** applies to one
+computer. **Inspect updates** lists the required Codes once per computer.
+Changing an app requires a fresh inspection. **Apply updates** runs the
+selected recipes, verifies them and registers the required Codes.
 There is no manual Code selector or runtime-path form. Docker/Kubernetes is
 detected automatically. Existing complete runtimes are checked and reused.
 
@@ -112,7 +114,7 @@ without that explicit choice. UUIDs, provenance links and scientific records are
 retained. Computer replacement remains opt-in and is blocked if it would affect
 kept Codes. A changed app set or catalog invalidates the reviewed plan.
 
-For local ORCA 6.1.1, select **Localhost**. Under **ORCA download account**,
+For local ORCA 6.1.1, select **ORCA** under **Localhost**. Under **ORCA download account**,
 choose the site where you can see the release. **FACCTs Customer Downloads**
 accepts your FACCTs email and password. **ORCA Forum** accepts your Forum
 username or email and password. Setup sends credentials only to your selection. Click **Inspect updates**, review the native

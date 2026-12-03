@@ -54,6 +54,9 @@ def inspect_external_codes(
                 found.update(roles)
             else:
                 unavailable[full_label] = pk
+        choices = config.get("_selected_applications")
+        if choices is not None and not set(spec.get("applications", ())).intersection(choices.get(computer_key, ())):
+            continue  # Keep existing provider registrations protected outside this selection.
         if (
             present
             or unavailable
