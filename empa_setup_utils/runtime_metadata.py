@@ -105,14 +105,16 @@ def verified_remote_provider(config, runner):
         "assert hashlib.sha256(p.read_bytes()).hexdigest()==h, 'Module checker changed'; "
         "runpy.run_path(str(p),run_name='__main__')"
     )
+    previous = list(spec.get("previous_checkers", []))
+    if spec.get("previous_checker"):
+        previous.append(spec["previous_checker"])
+    checkers = [(spec["checker"], spec["checker_sha256"])]
+    checkers.extend((entry["path"], entry["sha256"]) for entry in previous)
     arguments = [
         "python3",
         "-c",
         probe,
-        json.dumps([(spec["checker"], spec["checker_sha256"])] + (
-            [(spec["previous_checker"]["path"], spec["previous_checker"]["sha256"])]
-            if spec.get("previous_checker") else []
-        )),
+        json.dumps(checkers),
         "--root",
         spec["root"],
         "--module-root",
