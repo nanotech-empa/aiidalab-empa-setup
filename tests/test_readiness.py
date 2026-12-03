@@ -144,3 +144,22 @@ def test_wrong_architecture_local_binary_is_rejected_without_execution(
             }
         ]
     )
+
+
+def test_wannier90_probes_the_remote_executable_version(monkeypatch):
+    from empa_setup_utils.wannier90 import PLUGIN
+
+    path = "/remote/bin/wannier90.x"
+    config = {"codes": {"w90": {"default_calc_job_plugin": PLUGIN,
+                               "filepath_executable": path, "computer": "cluster"}},
+              "computers": {"cluster": {"setup": {"hostname": "cluster.example"}}}}
+    requirements = readiness.code_runtimes(config, ["w90"])
+    args = ("/bin/bash", "-ec", "\n" + path + " -v")
+    for reply, accepted in [
+        (("Wannier90: 3.1.0", True), False), (("unexpected 4.0.4", True), False),
+        (("Wannier90: 4.0.4", False), False), (("Wannier90: 4.0.3\nSTOP", True), True),
+        (("Wannier90: 5.0.0", True), True),
+    ]:
+        calls = remote_responses(monkeypatch, {args: reply})
+        assert readiness.manage_uenv_images(requirements) is accepted
+        assert list(args) in calls

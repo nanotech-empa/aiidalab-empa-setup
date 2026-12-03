@@ -8,6 +8,7 @@ import struct
 from pathlib import Path
 
 from .aiida_and_ssh_utils import run_command, run_command_capture
+from . import wannier90
 from .runtime_metadata import verified_code_metadata, verified_remote_provider
 
 UENV_GUIDE = "https://docs.cscs.ch/software/uenv/management/#migration-to-ritom"
@@ -219,6 +220,11 @@ def manage_uenv_images(requirements):
                     )
                 return False
         if isinstance(item, dict):
+            if config.get("default_calc_job_plugin") == wannier90.PLUGIN:
+                output, ok = probe([executable, "-v"])
+                if not ok or not wannier90.supported_version(output):
+                    print(f"❌ {executable} on {host} must report Wannier90 4 or newer. Output: {output}")
+                    return False
             checked_extras = {}
             checks = list(item.get("checks", []))
             manifest_spec = item.get("manifest")

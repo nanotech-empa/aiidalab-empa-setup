@@ -41,6 +41,7 @@ from .repo_utils import (
     pull_latest_changes,
     switch_config_branch,
 )
+from .wannier90 import local_qe_wannier90
 from .retained_runtimes import retained_support_codes, use_retained_codes
 from .selection import installation_tasks, select_resources
 
@@ -367,7 +368,18 @@ def process_aiida_configuration(
         codes_ok, code_msg, active_codes, inactive_codes = aiida_codes()
         if not (status and codes_ok):
             return False, computer_msg + code_msg, {}
-        retained = retained_support_codes(config, codes, active_computers, active_codes, run_command)
+        qe_wannier = local_qe_wannier90(config, codes, active_computers, active_codes)
+        support_candidates = codes - {"local_wannier90"} if qe_wannier else codes
+        retained = retained_support_codes(config, support_candidates, active_computers, active_codes, run_command)
+        if qe_wannier:
+            if qe_wannier["pk"] is not None:
+                codes = support_candidates
+            else:
+                retained["local_wannier90"] = {
+                    "label": qe_wannier["label"], "filepath_executable": qe_wannier["path"],
+                    "description": "Wannier90 supplied by the Quantum ESPRESSO environment",
+                    "prepend_text": "", "runtime_receipt": None,
+                }
         config = use_retained_codes(config, retained)
         tasks = installation_tasks(config, computers, codes - retained.keys())
     except (KeyError, OSError, TypeError, ValueError) as error:
@@ -402,6 +414,13 @@ def process_aiida_configuration(
     providers, external_pks = inspect_external_codes(
         config, active_codes, inactive_codes, active_computers, computers
     )
+    if qe_wannier:
+        plan["qe_wannier90"] = qe_wannier
+        if qe_wannier["pk"] is not None:
+            external_pks.add(qe_wannier["pk"])
+        msg += (f"Using QE's Wannier90 {escape(qe_wannier['version'])} at "
+                f"{escape(qe_wannier['path'])} for {escape(qe_wannier['label'])}"
+                f"@{escape(qe_wannier['computer'])}.<br>")
     plan["external_code_providers"] = providers
     msg += external_codes_html(providers, compact=bool(config.get('_automatic_codes')))
 

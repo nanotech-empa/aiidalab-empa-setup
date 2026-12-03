@@ -381,3 +381,34 @@ def test_tigu_transport_uses_supported_openssh_without_paramiko_pin(monkeypatch)
     assert (
         "-oStrictHostKeyChecking=yes" in config["ssh_config"]["tigu"]["proxy_command"]
     )
+
+
+def test_wannier_property_has_target_specific_mpi_codes(monkeypatch):
+    data = rendered(monkeypatch)
+    plugin = data["applications"]["qe_wannier90"]
+    assert plugin["distributions"] == ["aiidalab-qe-wannier90"]
+    assert plugin["requires_applications"] == ["qe"]
+    roles = {
+        "quantumespresso.pw",
+        "quantumespresso.projwfc",
+        "quantumespresso.pw2wannier90",
+        "wannier90.wannier90",
+        "skeaf.skeaf",
+        "skeaf.wan2skeaf",
+    }
+    for computer in ("daint.alps", "tigu-modules"):
+        assert {
+            data["codes"][key]["default_calc_job_plugin"]
+            for key in plugin["codes"]
+            if data["codes"][key]["computer"] == computer
+        } == roles
+    for key in ("wannier90", "tigu_module_wannier90"):
+        assert data["codes"][key]["with_mpi"]
+        assert key not in data["applications"]["qe"]["codes"]
+    assert data["variables"]["wannier90_uenv"].startswith("empa-wannier90/4.0.4:")
+    assert (
+        data["codes"]["wannier90"]["filepath_executable"]
+        == "/user-environment/native/wannier90/bin/wannier90.x"
+    )
+    assert data["variables"]["wannier90_uenv"] in data["codes"]["wannier90"]["prepend_text"]
+    assert data["variables"]["qe_uenv"] in data["codes"]["pw2wannier90"]["prepend_text"]
