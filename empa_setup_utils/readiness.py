@@ -358,7 +358,7 @@ def task_is_current(task, config, ready, selected, available_computers):
     for command in task.get("commands", []):
         args = command.get("arguments", [])
         if command.get("type") != "local" or len(args) < 2 or Path(args[1]).name not in {
-            "install-local-runtime.py", "install-orca-runtime.py",
+            "install-local-runtime.py", "install-local-conda-runtime.py", "install-orca-runtime.py",
             "apply-local-pythtb.py", "prepare-itensor-runtime.py",
         }:
             continue

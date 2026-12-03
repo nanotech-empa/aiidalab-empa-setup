@@ -631,13 +631,15 @@ def execute_setup_tasks(tasks, config):
                 args = ["ssh", host, command] if entry["type"] == "ssh" else shlex.split(command)
             try:
                 if entry.get("stream") and entry["type"] == "local":
-                    output, success = run_installation_command(args, entry.get("timeout", 3600))
+                    # The command has already streamed its diagnostic into the step log.
+                    _, success = run_installation_command(args, entry.get("timeout", 3600))
+                    output = ""
                 else:
                     output, success = run_command(args)
             except (OSError, subprocess.TimeoutExpired) as error:
                 output, success = str(error), False
             if not success:
-                print(f"❌ Installation task {task['name']} failed: {output}")
+                print(f"❌ Installation task {task['name']} failed." + (f"\n{output}" if output else ""))
                 return False
     return True
 

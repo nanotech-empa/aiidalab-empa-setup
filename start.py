@@ -209,8 +209,10 @@ class ConfigAiiDAlabApp(ipw.VBox):
 
         self.subtitle = ipw.HTML("")
         self.progress = ipw.VBox()
-        self.output = ipw.Output(layout=ipw.Layout(display="none"))
-        self.clear_button.layout.display = "none"
+        self.output = ipw.Output()
+        self.error_log = ipw.Accordion(children=[ipw.VBox([self.output, self.clear_button])], selected_index=None)
+        self.error_log.set_title(0, "Error log")
+        self.error_log.layout.display = "none"
 
         self.config_widgets = (
             self.widgets_from_yaml(branch=self.config_branch_widget.value) or {}
@@ -222,7 +224,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
         self.play_button.disabled = not some_paused_calculations
 
         controls = ipw.HBox(
-            [self.check_button, self.start_button, self.clear_button]
+            [self.check_button, self.start_button]
         )
         self.selectors = (
             ipw.HBox(list(self.config_widgets.values()))
@@ -254,7 +256,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 controls,
                 self.subtitle,
                 self.progress,
-                self.output,
+                self.error_log,
             ]
         )
         self.add_class("empa-setup")
@@ -925,8 +927,8 @@ class ConfigAiiDAlabApp(ipw.VBox):
 
     def clear_output(self, _):
         self.output.outputs = ()
-        self.output.layout.display = "none"
-        self.clear_button.layout.display = "none"
+        self.error_log.selected_index = None
+        self.error_log.layout.display = "none"
 
     def _run_step(self, title, operation, *args, visible=False, success=bool):
         row = ipw.HTML(f"{escape(title)} …") if visible else None
@@ -953,12 +955,14 @@ class ConfigAiiDAlabApp(ipw.VBox):
             self.progress.children += (row,)
         row.value = f"❌ {escape(title)} … Failed"
         log.seek(0)
-        tail = ""
-        for chunk in iter(lambda: log.read(65536), ""):
-            tail = (tail + chunk)[-65536:]
-        self.output.append_stdout(f"{title}\n{tail.rstrip()}\n")
-        self.output.layout.display = ""
-        self.clear_button.layout.display = ""
+        diagnostic = log.read()
+        lower = diagnostic.lower()
+        if "no space left on device" in lower or "disk quota exceeded" in lower:
+            row.value += ". Free space on the installation volume and retry."
+        elif "libmamba write failed" in lower:
+            row.value += ". Mamba could not write its package cache. Check free space and write access."
+        self.output.append_stdout(f"{title}\n{diagnostic.rstrip()}\n")
+        self.error_log.layout.display = ""
 
     def _install_task(self, task):
         computer = task["computer"]
@@ -1026,7 +1030,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 computers,
                 self.config.get("connection_guides", {}),
             ):
-                self.update_message.value = "❌ SSH check failed. Review the diagnostic below and inspect again."
+                self.update_message.value = "❌ SSH check failed. Open the error log and inspect again."
                 return
         keys_to_check = set(chosen.get("codes", ()))
         if self.config.get("_automatic_codes"):
@@ -1044,7 +1048,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             )
         )
         if images and not self._run_step("Checking uenv mounts", manage_uenv_images, images):
-            self.update_message.value = "❌ uenv mount check failed before installation. See diagnostics and inspect again."
+            self.update_message.value = "❌ uenv mount check failed before installation. Open the error log and inspect again."
             return
         # A failed prerequisite can be deferred on an additive localhost install.
         # Changes to existing resources must still pass the entire reviewed plan.
@@ -1073,17 +1077,17 @@ class ConfigAiiDAlabApp(ipw.VBox):
             for task in fresh.get("tasks", []):
                 keys = (set(task.get("codes") or chosen["codes"]) & set(chosen["codes"])) - failed.keys()
                 if keys and not self._install_task(task):
-                    failed.update(dict.fromkeys(keys, f"Installer {task['name']} failed. See the log."))
+                    failed.update(dict.fromkeys(keys, f"{task_title(task)} installation failed. See the error log."))
             for item in requirements:
                 key = item["code_key"]
                 if key not in failed and not self._run_step(f"Checking {key}", manage_uenv_images, [item]):
-                    failed[key] = "Executable or runtime check failed. See the log."
+                    failed[key] = "Executable or runtime check failed. See the error log."
         else:
             if not all(self._install_task(task) for task in fresh.get("tasks", [])):
                 self.update_message.value = "❌ Supporting-file installation failed. Inspect again after resolving it."
                 return
             if not self._run_step("Checking selected runtimes", manage_uenv_images, requirements):
-                self.update_message.value = "❌ Runtime check failed. AiiDA registrations have not been changed. See diagnostics and inspect again."
+                self.update_message.value = "❌ Runtime check failed. AiiDA registrations have not been changed. Open the error log and inspect again."
                 return
         if "setup_tasks" not in self.config and not self._run_step("Installing additional files", execute_custom_commands,
             self.config
@@ -1116,7 +1120,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 if key not in failed and not self._run_step(
                     f"Registering {label}", lambda changes: setup_codes(changes, self.config)[0], {label: update}
                 ):
-                    failed[key] = "AiiDA registration failed. See the log."
+                    failed[key] = "AiiDA registration failed. See the error log."
         elif not self._run_step("Registering selected codes", lambda: setup_codes(updates, self.config)[0]):
             self.update_message.value = "❌ Code setup failed. Inspect the current state before retrying."
             return

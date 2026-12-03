@@ -364,7 +364,26 @@ def test_independent_app_choices_scope_inspect_and_apply(automatic_widget, disco
     assert calls == [task["name"] for task in old["tasks"]]
     assert widget.progress.children
     assert all(row.value.endswith("… Done") for row in widget.progress.children)
-    assert widget.output.layout.display == "none" and not widget.output.outputs
+    assert widget.error_log.layout.display == "none" and not widget.output.outputs
+
+
+def test_ppafm_write_failure_keeps_packages_behind_error_log(automatic_widget):
+    widget = automatic_widget
+
+    def failed_install():
+        print("Artifact 1/111: ca-certificates")
+        print("critical libmamba Write failed")
+        return False
+
+    assert not widget._run_step("Installing PPAFM on Localhost", failed_install, visible=True)
+    row, = widget.progress.children
+    assert "Mamba could not write its package cache" in row.value
+    assert "Artifact" not in row.value
+    assert widget.error_log.layout.display != "none" and widget.error_log.selected_index is None
+    widget.error_log.selected_index = 0
+    assert "Artifact 1/111" in widget.output.outputs[0]["text"]
+    widget._clear_progress()
+    assert widget.error_log.selected_index is None and not widget.output.outputs
 
 
 def test_app_changes_before_apply_cannot_reach_installers(
@@ -559,13 +578,15 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
     assert registered == required - licensed - {
         "local_skeaf", "local_wan2skeaf", "local_itensor_gs", "local_itensor_segment"
     }
-    assert widget.output.layout.display != "none"
+    assert widget.error_log.layout.display != "none"
+    assert widget.error_log.selected_index is None
+    widget.error_log.selected_index = 0
     diagnostics = "".join(entry["text"] for entry in widget.output.outputs)
     assert "Installer diagnostic for local_julia_runtime" in diagnostics
     assert "Installer diagnostic for local_cp2k_spm_runtime" not in diagnostics
     assert any(row.value.endswith("… Failed") for row in widget.progress.children)
     widget.clear_button.click()
-    assert widget.output.layout.display == "none" and not widget.output.outputs
+    assert widget.error_log.layout.display == "none" and not widget.output.outputs
     assert "Login refused" in widget.update_message.value
     # The targeted retry downloads directly, outside the runtime installation loop.
     previous = list(ran)
