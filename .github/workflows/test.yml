@@ -75,5 +75,5 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           TEST_NATIVE_CP2K: '1'
         run: |
-          python -m pip install 'aiida-cp2k==2.2.1' 'aiida-nanotech-empa==2.0.0'
+          python -m pip install 'aiida-cp2k==2.2.1' 'aiida-nanotech-empa==2.1.0'
           python -m pytest -q -s tests/test_native_localhost.py -k registered_code_runs_h2

@@ -29,10 +29,10 @@ APPS = [
     ("aiidalab-openbis", "nanotech-empa/aiidalab-openbis", "v26.11.0"),
     ("pythtb", "nanotech-empa/aiidalab-tb", "v0.1.0"),
     ("orca", "nanotech-empa/aiidalab-orca", "v0.1.0"),
-    ("surfaces", "nanotech-empa/aiidalab-empa-surfaces", "v2.0.0"),
+    ("surfaces", "nanotech-empa/aiidalab-empa-surfaces", "v2.1.0"),
     ("nanoribbons", "nanotech-empa/aiidalab-empa-nanoribbons", "v2.3.0"),
     ("qe-postprocess", "nanotech-empa/aiidalab-empa-qe-postprocess", "v0.1.0"),
-    ("empa-setup", "nanotech-empa/aiidalab-empa-setup", "v2026.0216"),
+    ("empa-setup", "nanotech-empa/aiidalab-empa-setup", "v2026.0217"),
 ]
 
 CODEX_RELEASE = "0.171.0-alpha.13"
