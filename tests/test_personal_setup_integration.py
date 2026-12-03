@@ -39,6 +39,11 @@ def test_personal_configuration_creates_local_computer_and_code_without_ssh(
 ):
     config = {
         "schema_version": 2,
+        "variables": {"local_default_mpi": "1", "local_memory_kib": "1048576"},
+        "runtime_settings": {
+            key: {"format": "positive_integer", "user_input": True, "computers": ["mac-localhost"]}
+            for key in ("local_default_mpi", "local_memory_kib")
+        },
         "computers": {
             "mac-localhost": {
                 "deployments": ["personal"],
@@ -51,8 +56,8 @@ def test_personal_configuration_creates_local_computer_and_code_without_ssh(
                     "shebang": "#!/bin/bash",
                     "work_dir": str(tmp_path / "work"),
                     "mpirun_command": "mpirun -np {tot_num_mpiprocs}",
-                    "mpiprocs_per_machine": 1,
-                    "default_memory_per_machine": 1048576,
+                    "mpiprocs_per_machine": "{local_default_mpi}",
+                    "default_memory_per_machine": "{local_memory_kib}",
                     "prepend_text": "",
                     "use_double_quotes": False,
                 },
@@ -113,14 +118,28 @@ def test_personal_configuration_creates_local_computer_and_code_without_ssh(
         return result.output, result.exit_code == 0
 
     monkeypatch.setattr(aiida_and_ssh_utils, "run_command", invoke)
+    monkeypatch.setattr("empa_setup_utils.configuration.localhost_defaults", lambda: {
+        "local_default_mpi": "8", "local_memory_kib": str(16 * 2**20),
+    })
     widget = start.ConfigAiiDAlabApp()
     try:
-        widget.check_for_all_updates(None)
+        assert widget.runtime_settings["local_default_mpi"].value == "8"
+        memory = widget.runtime_settings["local_memory_kib"]
+        assert memory.description == "Local memory (GiB)" and memory.value == "16"
+        memory.value = "-1"
+        widget.check_button.click()
+        assert widget.start_button.disabled and "in GiB" in widget.update_message.value
+        memory.value = "6.5"
+        widget.refresh_resource_choices(preserve=True, previous_defaults=widget.catalog["variables"])
+        assert widget.runtime_settings["local_memory_kib"].value == "6.5"
+        widget.check_button.click()
         assert not widget.start_button.disabled, widget.update_message.value
         widget.run_configuration(None)
         assert "applied" in widget.update_message.value, widget.update_message.value
         computer = orm.load_computer("personal-test")
         code = orm.load_code("true@personal-test")
+        assert computer.get_default_mpiprocs_per_machine() == 8
+        assert computer.get_default_memory_per_machine() == 6815744
         assert computer.transport_type == "core.local"
         assert computer.is_user_configured(orm.User.collection.get_default())
         assert code.with_mpi is False

@@ -41,8 +41,14 @@ def repositories(tmp_path, monkeypatch):
     return source, checkout
 
 
-def test_switch_to_a_remote_branch_created_after_the_clone(repositories):
+@pytest.mark.parametrize("single_branch", [False, True])
+def test_switch_to_a_remote_branch_created_after_the_clone(repositories, single_branch):
     source, checkout = repositories
+    if single_branch:
+        git(
+            checkout, "config", "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        )
     git(source, "switch", "-c", "preview/new-code")
     (source / "config.yml").write_text("schema_version: 1\npreview: true\n")
     git(source, "commit", "-am", "Add preview configuration")
@@ -50,6 +56,11 @@ def test_switch_to_a_remote_branch_created_after_the_clone(repositories):
     assert repo_utils.switch_config_branch("preview/new-code") == (True, "")
     assert git(checkout, "branch", "--show-current") == "preview/new-code"
     assert (checkout / "config.yml").read_text().endswith("preview: true\n")
+    (source / "config.yml").write_text("schema_version: 1\npreview: updated\n")
+    git(source, "commit", "-am", "Update preview")
+    git(source, "push", "origin", "preview/new-code")
+    assert repo_utils.pull_latest_changes("preview/new-code")
+    assert git(checkout, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD")
 
 
 def test_dirty_checkout_is_preserved_when_selecting_another_branch(repositories):
@@ -129,7 +140,7 @@ def test_first_explicit_sync_creates_the_configuration_parent(
     monkeypatch.setattr(
         repo_utils, "GIT_URL", git(source, "remote", "get-url", "origin")
     )
-    assert repo_utils.available_config_branches() == ["main"]
+    assert repo_utils.available_config_branches() == [repo_utils.PAIRED_SOURCE, "main"]
     assert not target.parent.exists()
     ok, message = control.check_repository()
     assert ok, message
@@ -158,3 +169,27 @@ def test_runtime_variable_cycle_is_diagnosed_without_expansion():
 
     with pytest.raises(ValueError, match="variable cycle"):
         resolve_variables({"a": "{b}/path", "b": "{a}/path"})
+
+
+def test_recommended_catalog_on_fresh_and_cached_main(repositories, tmp_path, monkeypatch):
+    source, checkout = repositories
+    git(source, "switch", "-c", "preview")
+    (source / "config.yml").write_text("schema_version: 5\n")
+    git(source, "commit", "-am", "Paired catalog")
+    git(source, "push", "origin", "preview")
+    pin = git(source, "rev-parse", "HEAD")
+    monkeypatch.setattr(repo_utils, "PAIRED_REVISION", pin)
+    monkeypatch.setattr(repo_utils, "GIT_URL", git(source, "remote", "get-url", "origin"))
+    for target in [checkout, tmp_path / "fresh" / "config"]:
+        monkeypatch.setattr(repo_utils, "GIT_REPO_PATH", target)
+        monkeypatch.setattr(control, "GIT_REPO_PATH", target)
+        options = repo_utils.available_config_branches()
+        preferred = repo_utils.preferred_catalog_source(options, repo_utils.get_current_branch())
+        assert preferred == repo_utils.PAIRED_SOURCE
+        ok, msg = control.check_repository(preferred)
+        assert ok, msg
+        assert git(target, "rev-parse", "HEAD") == pin
+        (target / "config.yml").write_text("local edits\n")
+        assert not control.check_repository(preferred)[0]
+        assert (target / "config.yml").read_text() == "local edits\n"
+    assert repo_utils.preferred_catalog_source([*options, "custom"], "custom") == "custom"

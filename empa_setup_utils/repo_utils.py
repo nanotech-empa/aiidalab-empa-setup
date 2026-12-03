@@ -13,6 +13,8 @@ GIT_REPO_PATH = config_files
 GIT_URL = "https://github.com/nanotech-empa/aiidalab-alps-files.git"  # files needed on daint
 GIT_REMOTE = "origin"
 BRANCH = "main"
+PAIRED_SOURCE = "Recommended for this Setup"
+PAIRED_REVISION = "937979333bb2ab9b288f924a04f431e28bf8a006"
 
 
 def _run_git(args, cwd=None, check=True):
@@ -53,10 +55,10 @@ def get_latest_remote_commit(branch=BRANCH):
         return None
 
 
-def get_local_commit():
+def get_local_commit(path=None):
     """Get the latest local commit hash."""
     try:
-        result = _run_git(["rev-parse", "HEAD"], cwd=GIT_REPO_PATH)
+        result = _run_git(["rev-parse", "HEAD"], cwd=path)
         return result.stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
@@ -69,6 +71,29 @@ def get_current_branch():
         return result.stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
+
+
+def preferred_catalog_source(branches, current):
+    if PAIRED_SOURCE not in branches:
+        return current if current in branches else BRANCH
+    if current and current != BRANCH and current in branches:
+        return current
+    if current == BRANCH and _run_git(["merge-base", "--is-ancestor", PAIRED_REVISION, "HEAD"], check=False).returncode == 0:
+        return BRANCH
+    return PAIRED_SOURCE
+
+
+def checkout_paired_catalog():
+    if repository_has_uncommitted_changes():
+        return False, "The catalog has uncommitted changes. Commit or stash them before inspecting the recommended revision."
+    if get_local_commit() != PAIRED_REVISION:
+        try:
+            if _run_git(["cat-file", "-e", PAIRED_REVISION + "^{commit}"], check=False).returncode:
+                _run_git(["fetch", "--no-tags", GIT_REMOTE, PAIRED_REVISION])
+            _run_git(["switch", "--detach", PAIRED_REVISION])
+        except (OSError, subprocess.CalledProcessError):
+            return False, f"Could not check out the recommended catalog revision {PAIRED_REVISION}."
+    return True, f"Recommended catalog {PAIRED_REVISION[:7]} ready."
 
 
 def get_local_branches():
@@ -99,7 +124,7 @@ def get_remote_branches():
 
 def available_config_branches(include_remote=False):
     """List cached branches; contact the remote only on an explicit inspection."""
-    branches = [BRANCH]
+    branches = [PAIRED_SOURCE, BRANCH]
     if GIT_REPO_PATH.exists():
         current = get_current_branch()
         branches.extend(branch for branch in [current] if branch)
@@ -149,7 +174,9 @@ def switch_config_branch(branch=BRANCH):
                 ["fetch", GIT_REMOTE, f"refs/heads/{branch}:refs/remotes/{GIT_REMOTE}/{branch}"],
                 cwd=GIT_REPO_PATH,
             )
-            _run_git(["switch", "-c", branch, "--track", f"{GIT_REMOTE}/{branch}"])
+            # A single-branch clone can fetch this ref without being able to
+            # track it. Subsequent inspections pull the selected branch explicitly.
+            _run_git(["switch", "-c", branch, f"refs/remotes/{GIT_REMOTE}/{branch}"])
             return True, ""
     except subprocess.CalledProcessError as error:
         return False, error.stderr.strip()

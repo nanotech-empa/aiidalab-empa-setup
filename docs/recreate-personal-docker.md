@@ -4,9 +4,9 @@ Install the scientific apps using the script below or AiiDAlab's app manager, th
 **AiiDAlab Config App**. The setup detects their frontend installations and QE
 property plugins. Choose Localhost, Tigu and/or Daint and the required accounts;
 there is no Code or runtime-path selector. The native Localhost recipes target
-Linux ARM64 inside Docker. On ARM64, start with Localhost, set its CPU/memory
-budget, then Inspect and review before Apply. On Intel/AMD Linux, use compatible
-existing Codes or a configured remote computer.
+Linux ARM64 and Intel/AMD x86-64 inside Docker. On either CPU, select Localhost,
+set its CPU/memory budget, then Inspect and review before Apply. Setup selects
+the native packages and compiler recipes for the Linux container.
 
 Only the installed apps' required Codes and scoped supporting recipes are planned.
 Install another app and inspect again to add its requirements. Existing matching
@@ -18,9 +18,9 @@ or affected active calculation invalidates Apply.
 Local QE programs belong to the official Quantum ESPRESSO app. Install that app
 and complete its localhost code setup if wanted. EMPA setup preserves those Codes
 and does not patch the official app. QE-PP still requires PythonJob/Python Codes.
-For ORCA, upload the licensed vendor archive using Files → Work before inspection;
-the exact expected archive is recognized by checksum. ORCA is never downloaded
-or redistributed. Tigu is the single module-based target, including PythTB;
+For local ORCA, the user selects their FACCTs or ORCA Forum account in Setup or uses
+the distribution channel configured for their site. Apply fetches and checks
+the selected native archive and MPI runtime. Tigu is the single module-based target, including PythTB;
 Daint uses the maintained uenvs and excludes ORCA executables, Gaussian and PythTB.
 
 Use the merged default branches of this app and its paired catalog for the
@@ -32,7 +32,7 @@ scientific settings, versions, ABI identities or licensing requirements.
 
 Use a new official full-stack container with its own home, AiiDA profile,
 database, repository and broker. `localhost` means Linux inside that container,
-not macOS. The native recipes in this candidate target Linux ARM64 only.
+not macOS. Record whether the Linux container runs on ARM64 or x86-64.
 Keep existing containers, scientific results and research runtimes intact.
 
 ## Select and inspect the base
@@ -144,7 +144,7 @@ instance terminal, install the setup directly from its merged branch:
 aiidalab install aiidalab-empa-setup@git+https://github.com/nanotech-empa/aiidalab-empa-setup@main
 ```
 
-Open **AiiDAlab Config App**, keep Configuration source on `main`, and use
+Open **AiiDAlab Config App**, keep **Recommended for this Setup** under Configuration source, and use
 **Inspect updates** to download the paired catalog. No private working-directory
 snapshot is needed.
 
@@ -193,8 +193,9 @@ XPS research branches are outside this installation.
    is opt-in; unknown Codes default to Keep. Apply only after deliberate review.
 5. Verify real scoped installation, native checks and registration independently.
    Add further apps and repeat Inspect; shared helpers must not be duplicated.
-6. For ORCA, upload your licensed matching Linux ARM64 archive using Files → Work.
-   Its checksum is verified before use; the archive is never downloaded/redistributed.
+6. For ORCA, verify that the plan matches the container architecture. Apply using
+   authorized download access. Check the vendor SHA-256, MPI probe, and the three
+   AiiDA Codes. Reinspect and verify that a second Apply preserves their UUIDs.
 
 The [runtime installation guide](https://github.com/nanotech-empa/aiidalab-alps-files/blob/main/docs/runtime-installation.md)
 lists exact recipes, internal paths, prerequisites and verification limits. Paths

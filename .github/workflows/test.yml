@@ -5,7 +5,7 @@ on:
     branches: [main]
 jobs:
   registration:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     env:
       AIIDA_PATH: /tmp/empa-setup-ci
     strategy:
@@ -13,12 +13,17 @@ jobs:
       matrix:
         aiida: ['aiida-core==2.9.4']
         aiidalab: ['26.9.0', '26.10.0']
+        runner: [ubuntu-24.04]
+        include:
+          - aiida: aiida-core==2.9.4
+            aiidalab: 26.10.0
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           repository: nanotech-empa/aiidalab-alps-files
-          ref: c7ff1edc98fab78b53a9e5d4e3024f819036e50d
+          ref: 937979333bb2ab9b288f924a04f431e28bf8a006
           path: companion-catalog
       - uses: actions/setup-python@v7
         with:
@@ -31,3 +36,44 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
         run: python -m pytest -q tests
+      - name: Install and register both native ORCA helpers twice
+        if: matrix.aiidalab == '26.10.0'
+        env:
+          AIIDA_PATH: ${{ runner.temp }}/native-helper-test-profile
+          EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          TEST_NATIVE_ORCA_HELPERS: '1'
+        run: |
+          python -m pip install 'aiida-empa-orca @ git+https://github.com/nanotech-empa/aiidalab-orca.git@4d92f718aa3d51e055dbe593ab6444fe7322ecbc#subdirectory=backend'
+          python -m pytest -q -s tests/test_native_localhost.py -k both_localhost_codes
+      - name: Provision the native conda installer
+        if: matrix.aiidalab == '26.10.0'
+        run: |
+          case "$(uname -m)" in
+            aarch64) target=linux-aarch64; digest=3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c ;;
+            x86_64) target=linux-64; digest=701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          curl -fLsS --retry 3 -o micromamba "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-$target"
+          echo "$digest  micromamba" | sha256sum -c -
+          chmod +x micromamba
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Apply a fresh localhost plan missing both SKEAF plugins
+        if: matrix.aiidalab == '26.10.0'
+        env:
+          AIIDA_PATH: ${{ runner.temp }}/fresh-widget-profile
+          TEST_NATIVE_SKEAF_WIDGET: '1'
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+        run: python -m pytest -q -s tests/test_native_localhost.py -k fresh_widget
+      - name: Register CP2K and all four SPM tools twice and run H2 on two ranks
+        if: matrix.aiidalab == '26.10.0'
+        env:
+          AIIDA_PATH: ${{ runner.temp }}/native-cp2k-test-profile
+          EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          TEST_NATIVE_CP2K: '1'
+        run: |
+          python -m pip install 'aiida-cp2k==2.2.1' 'aiida-nanotech-empa==2.0.0'
+          python -m pytest -q -s tests/test_native_localhost.py -k registered_code_runs_h2

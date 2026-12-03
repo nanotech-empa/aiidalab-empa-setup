@@ -18,8 +18,8 @@ Opening/selector changes never fetch or install. Inspect synchronizes only the
 chosen catalog; Apply uses exactly that reviewed revision.
 
 
-Test the setup/configuration candidate pair in a new independent Linux ARM64
-AiiDAlab container. Use the integrated default branches and retain this
+Test the setup/configuration candidate pair in independent Linux ARM64 and Intel/AMD x86-64
+AiiDAlab containers. Use the integrated default branches and retain this
 fresh-instance acceptance as a separate installation/scientific qualification.
 Use the [new-instance runbook](recreate-personal-docker.md); do not copy a live
 home, profile, database, repository, broker, secrets or old dirty source tree.
@@ -53,13 +53,13 @@ remote computer may run.
 | Selection | Required observation |
 | --- | --- |
 | BandUPpy | New isolated worker, exact wheel closure, imports and pip check; register the actual interpreter. |
-| CP2K/SPM | Official ARM64 CP2K2026.2, matching MPI, complete basis/potential/D3 data and selected SPM source. Current newer CP2K needs its own native qualification. |
+| CP2K/SPM | Native conda-forge CP2K 2026.2 OpenMPI build 10, matching MPI, complete basis/potential/D3 data and selected SPM source. Current newer CP2K needs its own native qualification. |
 | QE | Install and register QE7.5 through the official QE app, then verify/reuse its native programs and Codes. EMPA setup must not run another localhost QE installer or overwrite those registrations. Preserve the official app source. |
 | QE-PP Python | Separate Python3.12 worker with cloudpickle, NumPy/SciPy, pymatgen and scikit-image; verify imports before registering the PythonJob Code. |
 | CubeHandler | Current official graphics libraries and reviewed CubeHandler source; CPU Mesa/EGL startup, then a real GUI render. No legacy library-path copying. |
-| Block2 | Official0.5.4 cp312 ARM64 wheel, native import and owned launcher; Code extras contain nested block2 version/artifact/launcher hashes and the real GUI selector accepts it. |
+| Block2 | Official 0.5.4 cp312 native wheel, native import and owned launcher; Code extras contain nested block2 version/artifact/launcher hashes and the real GUI selector accepts it. |
 | Model | Official Julia1.12.6; unchanged committed Project/Manifest; private instantiated depot; app-owned runtime export, fresh-GUI binding and both local wrapper Codes. |
-| ORCA | User-supplied licensed archive SHA/architecture, exact Fortran-enabled MPI4.1.8, clean linked libraries and native numeric-type probe. |
+| ORCA | Authenticated vendor download or verified existing installation with matching SHA/architecture, exact Fortran-enabled MPI4.1.8, clean linked libraries and native numeric-type probe. |
 | Native support | Official Bader/Wannier90/SKEAF and source-built Critic2/PPAFM with data/native-library checks. Keep actual native build/parser failures explicit. |
 | Quantum | Source-locked modern quantum-energy/v1 SDK worker, manifest/source identity and import checks; no provider credentials, hardware calls or retired research workers. |
 

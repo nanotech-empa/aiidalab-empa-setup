@@ -39,8 +39,20 @@ is no background configuration polling. **Inspect updates** first synchronizes t
 selected ALPS branch, preserves compatible choices and builds a plan from that
 revision. A failed sync stops inspection. **Apply updates** uses the inspected
 revision without fetching; if another session changes the local Git revision,
-reinspection is required. On a new instance, the first Inspect click downloads
-the catalog, after which the user chooses resources and inspects again.
+reinspection is required. On a new instance, **Recommended for this Setup** selects the tested catalog
+revision. Inspect downloads it and proposes codes for the installed apps. The
+panel displays the Setup revision and the catalog revision. An existing custom
+catalog branch remains selectable.
+
+On localhost, Setup suggests one MPI task for each CPU available to the
+container and displays the container's memory limit in GiB. Both defaults can
+be edited before inspection. Setup converts memory to KiB for AiiDA.
+
+For localhost, leave the ORCA account fields empty to configure the independent
+programs. Apply installs the SKEAF calculation plugins when the selected apps
+need them. During an additive localhost setup, each executable that passes its
+checks can be registered even if another installer fails. The summary identifies
+deferred codes and the reason for each group.
 
 Each selected remote computer has an expandable SSH-help section. ALPS explains
 MFA CSCS installation and certificate renewal. Tigu explains how the existing
@@ -100,9 +112,29 @@ without that explicit choice. UUIDs, provenance links and scientific records are
 retained. Computer replacement remains opt-in and is blocked if it would affect
 kept Codes. A changed app set or catalog invalidates the reviewed plan.
 
-For a new local ORCA installation, supply your licensed reviewed vendor archive
-through **Files → Work**, then inspect again. The app finds the exact archive by
-checksum; it never downloads or distributes ORCA. Technical recipe paths remain
+For local ORCA 6.1.1, select **Localhost**. Under **ORCA download account**,
+choose the site where you can see the release. **FACCTs Customer Downloads**
+accepts your FACCTs email and password. **ORCA Forum** accepts your Forum
+username or email and password. Setup sends credentials only to your selection. Click **Inspect updates**, review the native
+plan, then click **Apply updates**. Setup downloads the selected archive to
+your private cache, verifies its SHA-256, installs its OpenMPI 4.1.8 runtime
+and registers `orca-6.1.1@localhost`, orbital plotting and JSON export in AiiDA.
+To retry just the transfer, click **Download ORCA archive**. Its result appears
+beside the account fields. After a verified download, **Inspect updates** and
+**Apply updates** reuse the cached file. A matching
+archive already in **Files → Work** can also be reused. Without download
+access, Inspect lists the deferred ORCA executables and the other available
+codes. Tigu uses the licensed site module. Daint has no ORCA executable.
+
+An administrator with distribution rights for the target users can configure
+an HTTPS archive source in the notebook environment with
+`EMPA_ORCA_ARCHIVE_URL_X86_64` or `EMPA_ORCA_ARCHIVE_URL_AARCH64`. The endpoint
+must return the matching archive directly. Keep private links in deployment
+secrets. Available account channels are
+[FACCTs Customer Downloads](https://www.faccts.de/customer) and the
+[official ORCA Forum](https://orcaforum.kofo.mpg.de/).
+
+Technical recipe paths remain
 catalog-owned. CPU/memory limits and the meaningful Tigu username remain user
 settings. **Configuration source** is available in a collapsed section for preview
 review; opening the app uses the cached branch without fetching.

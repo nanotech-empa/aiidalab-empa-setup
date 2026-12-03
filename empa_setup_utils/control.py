@@ -16,8 +16,10 @@ from .aiida_and_ssh_utils import (
     setup_aiida_code,
     setup_aiida_computer,
 )
+from .calcjob_plugins import SKEAF_PLUGINS
 from .configuration import load_config_bundle, resolve_variables
 from .applications import codes_for_applications, find_licensed_orca_archive, prepare_applications
+from .orca_download import cache_path
 from .external_codes import external_codes_html, inspect_external_codes
 from .readiness import (
     manage_uenv_images as manage_uenv_images,  # public compatibility import
@@ -25,6 +27,8 @@ from .readiness import (
 from .repo_utils import (
     BRANCH,
     GIT_REPO_PATH,
+    PAIRED_SOURCE,
+    checkout_paired_catalog,
     clone_repository,
     config_path,
     configuration_file,
@@ -47,12 +51,15 @@ def check_repository(branch=BRANCH):
             "<b style='color:orange;'>⚠️ Repository updated. "
             "Review the inspected changes before applying.</b>"
         )
-        if not clone_repository(branch=branch):
+        if not clone_repository(branch=BRANCH if branch == PAIRED_SOURCE else branch):
             return (
                 False,
                 "<b style='color:red;'>❌ Failed to clone the repository. "
                 "Please check your configuration.</b>",
             )
+
+    if branch == PAIRED_SOURCE:
+        return checkout_paired_catalog()
 
     branch_ok, branch_msg = switch_config_branch(branch)
     if not branch_ok:
@@ -98,6 +105,7 @@ def get_config(
     selected_computers=None,
     install_local_runtimes=True,
     automatic_codes=False,
+    orca_download_available=False,
 ):
     """Render the configuration already on disk without fetching or switching Git."""
     file_path = file_path or configuration_file
@@ -138,7 +146,13 @@ def get_config(
     if automatic_codes:
         try:
             prepare_applications(data)
-            find_licensed_orca_archive(data)
+            if (selected_computers is None or "mac-localhost" in selected_computers) and "orca" in data["_installed_applications"]:
+                find_licensed_orca_archive(data)
+                if install_local_runtimes and variables.get("local_orca_archive_name") and not variables.get("local_orca_archive") and not (Path(variables["local_orca_root"]) / "orca").is_file():
+                    target = cache_path(variables)
+                    if target.is_file() or orca_download_available:
+                        variables["local_orca_archive"] = str(target)
+                        data["_acquire_orca"] = True
         except ValueError as error:
             return False, f"❌ {escape(str(error))}", {}
     # Run scripts from the exact inspected bundle, never a stale global path.
@@ -304,6 +318,40 @@ def process_aiida_configuration(
         computers, codes = select_resources(
             config, selected_grant, selected_computers, selected_codes
         )
+        deferred = {}
+        if config.get("_automatic_codes"):
+            requested = codes_for_applications(config, config["_installed_applications"], computers)
+            for key in sorted(requested - codes):
+                deferred[key] = "No matching native recipe for this platform."
+        vendor_codes = {
+            key for key in codes
+            if key in config.get("setup_tasks", {}).get("local_orca_runtime", {}).get("codes", [])
+        }
+        variables = config.get("variables", {})
+        if (config.get("_automatic_codes") and vendor_codes and not variables.get("local_orca_archive")
+                and not (Path(variables["local_orca_root"]) / "orca").is_file()):
+            for key in sorted(vendor_codes):
+                deferred[key] = (
+                    "Sign in with FACCTs or the ORCA Forum for the licensed download."
+                    if variables.get("local_orca_archive_name")
+                    else "This catalog requires the licensed ORCA archive in Files → Work."
+                )
+            codes = codes - vendor_codes
+        installed_plugins = {ep.name for ep in entry_points(group="aiida.calculations")}
+        missing = {
+            key: config["codes"][key]["default_calc_job_plugin"]
+            for key in sorted(codes)
+            if config["codes"][key].get("default_calc_job_plugin")
+            and config["codes"][key]["default_calc_job_plugin"] not in installed_plugins
+        }
+        install_skeaf = []
+        if config.get("_automatic_codes"):
+            for key, plugin in missing.items():
+                if plugin in SKEAF_PLUGINS:
+                    install_skeaf.append(key)
+                else:
+                    deferred[key] = f"Missing AiiDA calculation plugin {plugin}."
+            codes = codes - deferred.keys()
         tasks = installation_tasks(config, computers, codes)
     except (KeyError, TypeError, ValueError) as error:
         return False, f"❌ {escape(str(error))}<br>", {}
@@ -311,15 +359,16 @@ def process_aiida_configuration(
     plan = {
         "selection": {"computers": sorted(computers), "codes": sorted(codes)},
         "tasks": tasks,
+        "deferred": deferred,
         "unmanaged": {"computers": [], "codes": {}},
         "blocked": [],
     }
+    if install_skeaf:
+        plan["install_skeaf"] = install_skeaf
     if config.get("_automatic_codes"):
         plan["applications"] = config["_installed_applications"]
-        if any(config["codes"][key].get("default_calc_job_plugin") == "orca.orca" and config["codes"][key]["computer"] == "mac-localhost" for key in codes):
-            variables = config.get("variables", {})
-            if not variables.get("local_orca_archive") and not Path(variables["local_orca_root"]).exists():
-                plan["blocked"].append("ORCA needs your licensed vendor archive. Upload it to Work using AiiDAlab Files, then inspect again.")
+        if config.get("_acquire_orca") and vendor_codes & codes:
+            plan["acquire_orca"] = True
     remote_selected = {
         key: data
         for key, data in selected.items()
@@ -428,11 +477,10 @@ def process_aiida_configuration(
             install=True,
         )
 
-    installed_plugins = {ep.name for ep in entry_points(group="aiida.calculations")}
     for key in sorted(codes):
         data = config["codes"][key]
         plugin = data.get("default_calc_job_plugin")
-        if plugin and plugin not in installed_plugins:
+        if key in missing and not config.get("_automatic_codes"):
             plan["blocked"].append(
                 f"Install the app/plugin providing {plugin} before configuring {key}."
             )
@@ -502,6 +550,14 @@ def process_aiida_configuration(
     else:
         for task in tasks:
             msg += f"⬜ Install supporting files: {escape(task['name'])}<br>"
+    if install_skeaf:
+        msg += "⬜ Install the aiida-skeaf calculation plugins required for SKEAF and wan2skeaf.<br>"
+    if deferred:
+        for reason in dict.fromkeys(deferred.values()):
+            names = ", ".join(escape(key) for key, why in deferred.items() if why == reason)
+            msg += f"⏸ {escape(reason)} Deferred: {names}.<br>"
+    if plan.get("acquire_orca"):
+        msg += "⬜ Download or verify licensed ORCA for this container, install matching MPI and register its executables.<br>"
     for problem in plan["blocked"]:
         msg += f"❌ {escape(problem)}<br>"
     return True, msg, plan

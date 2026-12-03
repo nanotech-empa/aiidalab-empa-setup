@@ -42,6 +42,7 @@ def test_paused_banner_reflects_the_actual_boolean_without_process_control(
 
 @pytest.fixture
 def discovery(tmp_path, monkeypatch):
+    monkeypatch.setattr("platform.machine", lambda: "aarch64")
     config = load_config_bundle(CATALOG)
     root = tmp_path / "apps"
     root.mkdir()
@@ -376,3 +377,141 @@ def test_hidden_empty_archive_setting_does_not_override_a_verified_work_upload(
     assert rendered["variables"]["local_orca_archive"] == str(archive)
     command = rendered["setup_tasks"]["local_orca_runtime"]["commands"][0]["arguments"]
     assert command[command.index("--archive") + 1] == str(archive)
+
+
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_complete_localhost_inspection_with_and_without_vendor_access(
+    automatic_widget, discovery, monkeypatch, arch
+):
+    _, _, packages, install = discovery
+    for app in (
+        "orca",
+        "surfaces",
+        "nanoribbons",
+        "qe",
+        "qe_postprocess",
+        "model",
+        "pythtb",
+    ):
+        install(app)
+    packages.update({"aiidalab-qe-pp": "2.5", "aiidalab-qe-vibroscopy": "1.3"})
+    monkeypatch.setattr("platform.machine", lambda: arch)
+    monkeypatch.setattr(start, "check_repository", lambda **kw: (True, ""))
+    monkeypatch.setattr(
+        start, "unfinished_processes_for_computers", lambda *_: (False, "")
+    )
+    monkeypatch.setattr(control, "aiida_computers", lambda: (True, "", set(), set()))
+    monkeypatch.setattr(control, "aiida_codes", lambda: (True, "", set(), set()))
+    monkeypatch.setattr(control, "check_ssh_config", lambda *_: (True, "", []))
+    # The fixture installs frontend markers. Supply their matching entry points
+    # as well, independently of scientific plugins installed on the CI runner.
+    plugins = {
+        code["default_calc_job_plugin"]
+        for code in load_config_bundle(CATALOG)["codes"].values()
+        if code["computer"] == "mac-localhost"
+    }
+    monkeypatch.setattr(
+        control,
+        "entry_points",
+        lambda *, group: [SimpleNamespace(name=name) for name in plugins]
+        if group == "aiida.calculations"
+        else [],
+    )
+    # The fresh Docker reported in issue 12 has every expected backend except SKEAF.
+    plugins.difference_update({"skeaf.skeaf", "skeaf.wan2skeaf"})
+    monkeypatch.setattr(control, "get_local_commit", lambda: "paired-catalog")
+    widget = automatic_widget
+    widget.check_button.click()
+    plan = widget.updates_needed
+    assert plan["install_skeaf"] == ["local_skeaf", "local_wan2skeaf"]
+    assert not plan["blocked"] and not widget.start_button.disabled
+    assert "requirements changed" not in widget.update_message.value
+    assert {"local_orca", "local_orca_plot", "local_orca_2json"} <= plan[
+        "deferred"
+    ].keys()
+    required = applications.codes_for_applications(
+        widget.catalog, widget.installed_applications, {"mac-localhost"}
+    )
+    licensed = {"local_orca", "local_orca_plot", "local_orca_2json"}
+    assert len(widget.installed_applications) == 9 and len(required) == 26
+    assert set(plan["selection"]["codes"]) == required - licensed
+    assert {
+        "local_cp2k",
+        "local_stm",
+        "local_block2",
+        "local_orca_tools",
+        "local_orca_dyson",
+    } <= required
+    assert widget.orca_provider.value == "faccts"
+    widget.orca_account.value = "customer-fixture"
+    widget.orca_password.value = "customer-fixture"
+    widget.orca_provider.value = "forum"
+    assert not widget.orca_account.value and not widget.orca_password.value
+    assert widget.orca_account.description == "ORCA Forum user"
+    widget.orca_account.value = "fixture"
+    widget.check_button.click()
+    assert widget.start_button.disabled
+    assert "has not received the ORCA Forum password" in widget.orca_status.value
+    widget.orca_password.value = "test-secret"
+    assert "value" not in widget.orca_password.get_state()
+    widget.check_for_all_updates(None)
+    plan = widget.updates_needed
+    assert plan["acquire_orca"] and not plan["blocked"]
+    assert "test-secret" not in str(plan) + str(widget.config)
+    assert set(plan["selection"]["codes"]) == required
+    assert f"cp2k-2026.2-linux-{arch}.json" in str(plan["tasks"])
+    archive_target = "x86-64" if arch == "x86_64" else "arm64"
+    assert archive_target in widget.config["variables"]["local_orca_archive_name"]
+    assert f"openmpi-4.1.8-linux-{arch}.json" in str(plan["tasks"])
+    assert "tigu_module_orca" in applications.codes_for_applications(
+        widget.config, ["orca"], ["tigu-modules"]
+    )
+
+    # Simulate independent failures during Apply, including a failed ORCA login.
+    def denied(*args, **kwargs):
+        raise start.DownloadError("Login refused")
+
+    monkeypatch.setattr(start, "download_archive", denied)
+    monkeypatch.setattr(start, "install_skeaf_plugins", lambda: False)
+    ran = []
+    def run_tasks(tasks, config):
+        ran.append(tasks[0]["name"])
+        return tasks[0]["name"] != "local_julia_runtime"
+    monkeypatch.setattr(start, "execute_setup_tasks", run_tasks)
+    monkeypatch.setattr(start, "manage_uenv_images", lambda items: True)
+    monkeypatch.setattr(start, "setup_computers", lambda *args: True)
+    registered = set()
+    def register(updates, config):
+        registered.update(item["code_key"] for item in updates.values())
+        return True, []
+    monkeypatch.setattr(start, "setup_codes", register)
+    widget.start_button.click()
+    assert "ORCA was not installed or registered" in widget.update_message.value
+    assert "Login refused" in widget.orca_status.value
+    assert widget.orca_password.value == ""
+    assert "Login refused" in widget.update_message.value
+    assert "SKEAF plugin installation failed" in widget.update_message.value
+    assert "local_itensor_project" not in ran and "local_orca_runtime" not in ran
+    assert registered == required - licensed - {
+        "local_skeaf", "local_wan2skeaf", "local_itensor_gs", "local_itensor_segment"
+    }
+    # The targeted retry downloads directly, outside the runtime installation loop.
+    previous = list(ran)
+    def obtain(variables, username, password, *, progress, provider):
+        assert provider == "forum"
+        assert username == "fixture" and password == "retry-secret"
+        progress("Downloading the archive")
+        return Path(variables["local_orca_archive_name"])
+    monkeypatch.setattr(start, "download_archive", obtain)
+    widget.orca_password.value = "retry-secret"
+    widget.orca_download_button.click()
+    assert "Verified orca_6_1_1" in widget.orca_status.value
+    assert "Apply updates to install and register ORCA" in widget.update_message.value
+    assert widget.orca_password.value == "" and ran == previous
+    widget.orca_account.value = ""
+    # A future plugin without an installer affects only its own registration.
+    plugins.discard(widget.config["codes"]["local_pythtb"]["default_calc_job_plugin"])
+    widget.check_button.click()
+    assert "local_pythtb" in widget.updates_needed["deferred"]
+    assert "local_pythtb" not in widget.updates_needed["selection"]["codes"]
+    assert not widget.start_button.disabled

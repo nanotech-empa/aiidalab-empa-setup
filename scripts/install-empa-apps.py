@@ -333,14 +333,16 @@ def install(apps, support, core, lab, dry_run, *, with_codex=False):
     )
     if arch.lower() in {"aarch64", "arm64"}:
         print(
-            "For local codes, review the Linux ARM64 plan before Apply. ORCA needs your licensed archive."
+            "Review the Linux ARM64 plan. Setup can download ORCA through your licensed access on Apply."
         )
+    elif arch.lower() in {"x86_64", "amd64"}:
+        print("Review the Linux x86_64 Localhost plan. Setup can download native ORCA through your licensed access and lists deferred codes.")
     else:
         print(
             f"On {arch}, use existing compatible Codes or a configured remote computer."
         )
         print(
-            "The catalog's native Localhost recipes target ARM64; leave those recipes unapplied."
+            "Select a computer with a native recipe for the requested software."
         )
 
 
