@@ -59,6 +59,7 @@ def cached_app(tmp_path, monkeypatch):
     monkeypatch.setattr(start, "check_repository", forbidden)
     monkeypatch.setattr(control, "check_repository", forbidden)
     widget = start.ConfigAiiDAlabApp()
+    widget.app_checkboxes["alpha"]["fixture"].value = True
     yield widget, path, data
     widget.close()
 
@@ -278,6 +279,7 @@ def test_each_selected_remote_has_help_before_authentication_check(
         return True, ""
 
     monkeypatch.setattr(start, "check_repository", sync)
+    widget.app_checkboxes["beta"]["fixture"].value = True
     monkeypatch.setattr(start, "key_is_valid", lambda **kwargs: False)
     widget.check_for_all_updates(None)
     assert len(widget.connection_help.children) == 2

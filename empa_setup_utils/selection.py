@@ -3,7 +3,7 @@
 import platform
 from copy import deepcopy
 
-from .applications import codes_for_applications
+from .applications import requested_codes
 
 
 def select_resources(config, grant, computers=None, codes=None):
@@ -29,9 +29,7 @@ def select_resources(config, grant, computers=None, codes=None):
         if data["computer"] in computers
     }
     if config.get("_automatic_codes"):
-        automatic = codes_for_applications(
-            config, config["_installed_applications"], computers
-        )
+        automatic = requested_codes(config, computers)
         eligible_codes = {
             key for key in automatic
             if config.get("_deployment", "hosted") in config["codes"][key].get("deployments", ["hosted", "personal"])
@@ -114,5 +112,7 @@ def installation_tasks(config, computers, codes):
         ):
             raise ValueError(f"Installation task {name} refers to invalid codes.")
         if computer in computers and (not task_codes or task_codes & codes):
+            if "_selected_applications" in config and name in {"local_native_support", "tigu_modules_support"}:
+                raise ValueError("This catalog installs an entire support bundle. Choose Recommended for this Setup and inspect again.")
             tasks.append({"name": name, **deepcopy(task)})
     return tasks

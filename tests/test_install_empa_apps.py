@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -18,13 +19,36 @@ def installer():
     return module
 
 
+@pytest.mark.parametrize("use_tag", [False, True])
+def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monkeypatch, use_tag):
+    upstream = tmp_path / "upstream"
+    subprocess.run(["git", "init", "-q", upstream], check=True)
+    subprocess.run(
+        ["git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+         "commit", "--allow-empty", "-qm", "Release"],
+        check=True,
+    )
+    commit = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(["git", "-C", upstream, "tag", "v0.4.0"], check=True)
+    repo = "example/app"
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{upstream.as_uri()}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"https://github.com/{repo}.git")
+    target = tmp_path / "apps/app"
+    revision = "v0.4.0" if use_tag else commit
+    installer.checkout(target, repo, revision)
+    installer.checkout(target, repo, revision)
+    assert subprocess.check_output(["git", "-C", target, "rev-parse", "HEAD"], text=True).strip() == commit
+
+
 @pytest.mark.parametrize(
     "with_codex,dry_run", [(False, False), (True, False), (True, True)]
 )
 def test_optional_cli_is_selected_only_for_apply(
     installer, tmp_path, monkeypatch, with_codex, dry_run
 ):
-    monkeypatch.setattr(installer, "checkout", lambda *args: None)
+    sources = []
+    monkeypatch.setattr(installer, "checkout", lambda path, repo, ref: sources.append(repo))
     monkeypatch.setattr(installer.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: None)
     installed = []
@@ -37,6 +61,10 @@ def test_optional_cli_is_selected_only_for_apply(
         dry_run,
         with_codex=with_codex,
     )
+    assert "nanotech-empa/aiidalab-itensor-spectra" not in sources
+    assert "nanotech-empa/aiida-itensor-spin" not in sources
+    assert "nanotech-empa/aiidalab-ai-assistant" in sources
+
     assert installed == (
         [installer.codex_target("aarch64")] if with_codex and not dry_run else []
     )

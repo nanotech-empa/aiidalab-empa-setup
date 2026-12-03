@@ -13,14 +13,25 @@ from .aiida_and_ssh_utils import (
     check_ssh_config,
     compare_code_configuration,
     compare_computer_configuration,
+    run_command,
     setup_aiida_code,
     setup_aiida_computer,
 )
+from .applications import (
+    codes_for_applications,
+    find_licensed_orca_archive,
+    prepare_applications,
+    requested_codes,
+    requires_orca_archive,
+)
 from .calcjob_plugins import SKEAF_PLUGINS
 from .configuration import load_config_bundle, resolve_variables
-from .applications import codes_for_applications, find_licensed_orca_archive, prepare_applications
-from .orca_download import cache_path
 from .external_codes import external_codes_html, inspect_external_codes
+from .orca_download import cache_path
+from .readiness import (
+    inspect_runtimes,
+    task_is_current,
+)
 from .readiness import (
     manage_uenv_images as manage_uenv_images,  # public compatibility import
 )
@@ -37,7 +48,9 @@ from .repo_utils import (
     pull_latest_changes,
     switch_config_branch,
 )
+from .retained_runtimes import retained_support_codes, use_retained_codes
 from .selection import installation_tasks, select_resources
+from .wannier90 import local_qe_wannier90
 
 SUPPORTED_SCHEMA_VERSION = 5
 
@@ -106,6 +119,7 @@ def get_config(
     install_local_runtimes=True,
     automatic_codes=False,
     orca_download_available=False,
+    selected_applications=None,
 ):
     """Render the configuration already on disk without fetching or switching Git."""
     file_path = file_path or configuration_file
@@ -146,7 +160,12 @@ def get_config(
     if automatic_codes:
         try:
             prepare_applications(data)
-            if (selected_computers is None or "mac-localhost" in selected_computers) and "orca" in data["_installed_applications"]:
+            if selected_applications is not None:
+                data["_selected_applications"] = {
+                    key: sorted(set(apps)) for key, apps in selected_applications.items()
+                }
+            computers = data["computers"] if selected_computers is None else selected_computers
+            if requires_orca_archive(data, requested_codes(data, computers)):
                 find_licensed_orca_archive(data)
                 if install_local_runtimes and variables.get("local_orca_archive_name") and not variables.get("local_orca_archive") and not (Path(variables["local_orca_root"]) / "orca").is_file():
                     target = cache_path(variables)
@@ -292,6 +311,29 @@ def _queue_update(updates_needed, section, label, **update):
     updates_needed.setdefault(section, {})[label] = update
 
 
+def has_pending_updates(plan):
+    return any(plan.get(key) for key in (
+        "computers", "codes", "tasks", "ssh_config", "pull_images_for", "install_skeaf", "acquire_orca",
+    ))
+
+
+def registration_has_extras(pk, expected):
+    from aiida.orm import load_node
+
+    stored = load_node(pk).base.extras
+    return all(stored.get(key, None) == value for key, value in expected.items())
+
+
+def task_title(task):
+    name = task["name"].removeprefix("local_").removeprefix("tigu_").removeprefix("daint_")
+    name = name.removeprefix("modules_").removesuffix("_runtime")
+    labels = {"cp2k_spm": "CP2K and SPM tools", "orca_helpers": "ORCA helpers",
+              "orca": "ORCA", "cp2k": "CP2K", "qe": "Quantum ESPRESSO",
+              "ppafm": "PPAFM", "wannier90": "Wannier90", "pythtb": "PythTB",
+              "quantum": "Quantum energy"}
+    return labels.get(name, name.replace("_", " ").capitalize())
+
+
 def check_for_updates(config, selected_grant, **selection):
     status, msg, updates = process_aiida_configuration(
         config, config_path, selected_grant, **selection
@@ -320,7 +362,7 @@ def process_aiida_configuration(
         )
         deferred = {}
         if config.get("_automatic_codes"):
-            requested = codes_for_applications(config, config["_installed_applications"], computers)
+            requested = requested_codes(config, computers)
             for key in sorted(requested - codes):
                 deferred[key] = "No matching native recipe for this platform."
         vendor_codes = {
@@ -352,8 +394,25 @@ def process_aiida_configuration(
                 else:
                     deferred[key] = f"Missing AiiDA calculation plugin {plugin}."
             codes = codes - deferred.keys()
-        tasks = installation_tasks(config, computers, codes)
-    except (KeyError, TypeError, ValueError) as error:
+        status, computer_msg, active_computers, inactive_computers = aiida_computers()
+        codes_ok, code_msg, active_codes, inactive_codes = aiida_codes()
+        if not (status and codes_ok):
+            return False, computer_msg + code_msg, {}
+        qe_wannier = local_qe_wannier90(config, codes, active_computers, active_codes)
+        support_candidates = codes - {"local_wannier90"} if qe_wannier else codes
+        retained = retained_support_codes(config, support_candidates, active_computers, active_codes, run_command)
+        if qe_wannier:
+            if qe_wannier["pk"] is not None:
+                codes = support_candidates
+            else:
+                retained["local_wannier90"] = {
+                    "label": qe_wannier["label"], "filepath_executable": qe_wannier["path"],
+                    "description": "Wannier90 supplied by the Quantum ESPRESSO environment",
+                    "prepend_text": "", "runtime_receipt": None,
+                }
+        config = use_retained_codes(config, retained)
+        tasks = installation_tasks(config, computers, codes - retained.keys())
+    except (KeyError, OSError, TypeError, ValueError) as error:
         return False, f"❌ {escape(str(error))}<br>", {}
     selected = {key: config["computers"][key] for key in computers}
     plan = {
@@ -363,10 +422,14 @@ def process_aiida_configuration(
         "unmanaged": {"computers": [], "codes": {}},
         "blocked": [],
     }
+    if retained:
+        plan["retained_codes"] = retained
     if install_skeaf:
         plan["install_skeaf"] = install_skeaf
     if config.get("_automatic_codes"):
         plan["applications"] = config["_installed_applications"]
+        if "_selected_applications" in config:
+            plan["selection"]["applications"] = config["_selected_applications"]
         if config.get("_acquire_orca") and vendor_codes & codes:
             plan["acquire_orca"] = True
     remote_selected = {
@@ -375,16 +438,39 @@ def process_aiida_configuration(
         if data["setup"].get("transport", "core.ssh") != "core.local"
     }
     config_ok, msg, config_hosts = check_ssh_config(Path(config_path), remote_selected, config.get("ssh_config", {}))
+    if config_ok and config.get("_automatic_codes"):
+        msg = ""
     if not config_ok:
         plan["ssh_config"] = {"rename": True, "hosts": config_hosts}
-    status, computer_msg, active_computers, inactive_computers = aiida_computers()
-    codes_ok, code_msg, active_codes, inactive_codes = aiida_codes()
-    if not (status and codes_ok):
-        return False, msg + computer_msg + code_msg, {}
+
+    ready = set()
+    if config.get("_automatic_codes"):
+        available = {
+            key for key in computers
+            if config["computers"][key]["setup"]["label"] in active_computers
+            and key not in config_hosts
+        }
+        try:
+            ready, missing_images, diagnostics = inspect_runtimes(config, codes, available)
+            tasks = [task for task in tasks if not task_is_current(task, config, ready, codes, available)]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return False, f"❌ Unable to inspect the selected runtimes: {escape(str(error))}<br>", {}
+        plan["tasks"] = tasks
+        if missing_images:
+            plan["pull_images_for"] = sorted(missing_images)
+        if "local_orca_runtime" not in {task["name"] for task in tasks}:
+            plan.pop("acquire_orca", None)
 
     providers, external_pks = inspect_external_codes(
         config, active_codes, inactive_codes, active_computers, computers
     )
+    if qe_wannier:
+        plan["qe_wannier90"] = qe_wannier
+        if qe_wannier["pk"] is not None:
+            external_pks.add(qe_wannier["pk"])
+        msg += (f"Using QE's Wannier90 {escape(qe_wannier['version'])} at "
+                f"{escape(qe_wannier['path'])} for {escape(qe_wannier['label'])}"
+                f"@{escape(qe_wannier['computer'])}.<br>")
     plan["external_code_providers"] = providers
     msg += external_codes_html(providers, compact=bool(config.get('_automatic_codes')))
 
@@ -435,7 +521,11 @@ def process_aiida_configuration(
             label = f"{data['label']}@{computer}"
             active_pk = next((pk for name, comp, pk in active_codes if f"{name}@{comp}" == label), None)
             if active_pk is not None:
-                comparisons[label] = compare_code_configuration(label, {**data, "computer": computer})
+                definition = {**data, "computer": computer}
+                if key not in ready:
+                    # Compare the registration itself when its physical provider is missing.
+                    definition.update(runtime_receipt=None, runtime_provider=None)
+                comparisons[label] = compare_code_configuration(label, definition)
                 if not comparisons[label][0] or (update_computers and computer in computer_comparisons and not computer_comparisons[computer][0]):
                     plan['unmanaged']['codes'][label] = active_pk
                     plan['replacements'][label] = active_pk
@@ -461,7 +551,8 @@ def process_aiida_configuration(
         label = data["setup"]["label"]
         if label in active_computers:
             equal, detail = computer_comparisons.get(label) or compare_computer_configuration(label, data)
-            msg += detail
+            if not equal or not config.get("_automatic_codes"):
+                msg += detail
             if equal:
                 continue
             if not update_computers:
@@ -497,11 +588,20 @@ def process_aiida_configuration(
         )
         if active_pk is not None and not replacing_computer:
             equal, detail = comparisons.get(label) or compare_code_configuration(label, {**data, "computer": computer})
-            msg += detail
+            if not equal or not config.get("_automatic_codes"):
+                msg += detail
             if equal:
-                _queue_update(
-                    plan, "codes", label, code_key=key, checkuenv=True, install=False
-                )
+                if not config.get("_automatic_codes"):
+                    _queue_update(plan, "codes", label, code_key=key, checkuenv=True, install=False)
+                else:
+                    extras = {k: v for check in data.get("runtime_checks", [])
+                              for k, v in check.get("code_extras", {}).items()}
+                    if key in diagnostics and key not in missing_images and not any(
+                        key in task.get("codes", ()) for task in tasks
+                    ):
+                        plan["deferred"][key] = diagnostics[key] or "Runtime unavailable on the selected computer."
+                    elif extras and not registration_has_extras(active_pk, extras):
+                        _queue_update(plan, "codes", label, code_key=key, checkuenv=True, install=False)
                 continue
         if config.get('_automatic_codes') and active_pk is not None and label not in deactivate_codes:
             plan['blocked'].append(f"Keeping {label}. To replace this incompatible registration, select its Hide checkbox; it will be renamed only to free the required label. Existing calculation data is retained.")
@@ -546,7 +646,23 @@ def process_aiida_configuration(
                 name = defined[update['computer_key']].get('display_name', label)
             msg += f"⬜ {action}: {escape(name)}<br>"
     if config.get("_automatic_codes"):
-        msg += f"⬜ Configure {len(codes)} required code registrations and {len(tasks)} supporting runtimes for the detected apps.<br>"
+        registrations = plan.get("codes", {})
+        if not has_pending_updates(plan) and not plan["blocked"]:
+            external_missing = any(report["missing"] for report in providers.values())
+            msg += ("No managed updates to apply." if deferred or external_missing else "✅ Everything is up to date.") + "<br>"
+        for label, change in registrations.items():
+            if change.get("install"):
+                action = "Replace" if change.get("rename") or change.get("hide") else "Register"
+            elif change.get("hide"):
+                action = "Hide"
+            else:
+                action = "Update capabilities for"
+            msg += f"{action} {escape(label)}.<br>"
+        for task in tasks:
+            target = defined[task["computer"]].get("display_name", task["computer"])
+            msg += f"Prepare {escape(task_title(task))} on {escape(target)}.<br>"
+        for key in sorted(missing_images):
+            msg += f"Obtain the missing uenv for {escape(config['codes'][key]['label'])}.<br>"
     else:
         for task in tasks:
             msg += f"⬜ Install supporting files: {escape(task['name'])}<br>"

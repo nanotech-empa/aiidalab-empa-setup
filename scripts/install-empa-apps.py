@@ -6,10 +6,7 @@
 # The EMPA BandUPpy frontend is included. The optional QE-PP property can be
 # enabled separately in Quantum ESPRESSO if needed.
 # Works with the container's Python on Intel/AMD x86_64 and ARM64 Linux.
-# Native Localhost runtime recipes in the EMPA catalog currently target ARM64.
-# Run as the notebook user. For private repos, configure Git HTTPS access first:
-#   gh auth login --hostname github.com --git-protocol https
-#   gh auth setup-git
+# Run as the notebook user. Scientific executables are provisioned in Setup.
 
 import argparse
 import hashlib
@@ -25,18 +22,17 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from urllib.request import urlopen
 
-# (AiiDAlab launcher directory, GitHub repository, branch)
+# (AiiDAlab launcher directory, GitHub repository, release tag or commit)
 APPS = [
-    ("aiidalab-ai-assistant", "nanotech-empa/aiidalab-ai-assistant", "main"),
-    ("aiidalab-eln", "aiidalab/aiidalab-eln", "main"),
-    ("aiidalab-openbis", "nanotech-empa/aiidalab-openbis", "master"),
-    ("pythtb", "nanotech-empa/aiidalab-tb", "main"),
-    ("model-hamiltonians", "nanotech-empa/aiidalab-itensor-spectra", "main"),
-    ("orca", "nanotech-empa/aiidalab-orca", "main"),
-    ("surfaces", "nanotech-empa/aiidalab-empa-surfaces", "master"),
-    ("nanoribbons", "nanotech-empa/aiidalab-empa-nanoribbons", "main"),
-    ("qe-postprocess", "nanotech-empa/aiidalab-empa-qe-postprocess", "main"),
-    ("empa-setup", "nanotech-empa/aiidalab-empa-setup", "main"),
+    ("aiidalab-ai-assistant", "nanotech-empa/aiidalab-ai-assistant", "v0.4.0"),
+    ("aiidalab-eln", "aiidalab/aiidalab-eln", "81fe5c58fcc47f15dc0932e58090e1d1e4e44fbc"),
+    ("aiidalab-openbis", "nanotech-empa/aiidalab-openbis", "v26.11.0"),
+    ("pythtb", "nanotech-empa/aiidalab-tb", "v0.1.0"),
+    ("orca", "nanotech-empa/aiidalab-orca", "v0.1.0"),
+    ("surfaces", "nanotech-empa/aiidalab-empa-surfaces", "v2.0.0"),
+    ("nanoribbons", "nanotech-empa/aiidalab-empa-nanoribbons", "v2.3.0"),
+    ("qe-postprocess", "nanotech-empa/aiidalab-empa-qe-postprocess", "v0.1.0"),
+    ("empa-setup", "nanotech-empa/aiidalab-empa-setup", "v2026.0216"),
 ]
 
 CODEX_RELEASE = "0.171.0-alpha.13"
@@ -201,6 +197,7 @@ def install_codex(target):
 
 def checkout(path, repo, branch):
     url = f"https://github.com/{repo}.git"
+    pinned_commit = bool(re.fullmatch(r"[0-9a-f]{40}", branch))
     if path.exists():
 
         def git_output(*args):
@@ -209,12 +206,27 @@ def checkout(path, repo, branch):
             ).strip()
 
         if not (path / ".git").exists() or git_output(
-            "remote", "get-url", "origin"
+            "config", "--get", "remote.origin.url"
         ).removesuffix(".git") != url.removesuffix(".git"):
             sys.exit(f"Existing directory has a different origin: {path}")
-        if git_output("branch", "--show-current") != branch or git_output(
-            "status", "--porcelain", "--untracked-files=no"
-        ):
+        if git_output("status", "--porcelain", "--untracked-files=no"):
+            sys.exit(f"Tracked files have changes at {path}.")
+        if pinned_commit or branch.startswith("v"):
+            ref = branch if pinned_commit else f"refs/tags/{branch}"
+            subprocess.run(["git", "-C", path, "fetch", "origin", ref], check=True)
+            expected = git_output("rev-parse", "FETCH_HEAD^{commit}")
+            if git_output("rev-parse", "HEAD") != expected:
+                same_tree = git_output("rev-parse", "HEAD^{tree}") == git_output(
+                    "rev-parse", f"{expected}^{{tree}}"
+                )
+                if not same_tree and subprocess.run(
+                    ["git", "-C", path, "merge-base", "--is-ancestor", "HEAD", expected]
+                ).returncode:
+                    sys.exit(f"Local commits at {path} need review before switching to {branch}.")
+                subprocess.run(["git", "-C", path, "switch", "--detach", expected], check=True)
+            print(f"{repo}  {branch}  {expected}", flush=True)
+            return
+        if git_output("branch", "--show-current") != branch:
             sys.exit(f"Expected a clean checkout of {branch} at {path}.")
         subprocess.run(
             ["git", "-C", path, "fetch", "origin", f"refs/heads/{branch}"], check=True
@@ -226,6 +238,15 @@ def checkout(path, repo, branch):
         subprocess.run(
             ["git", "-C", path, "merge", "--ff-only", "FETCH_HEAD"], check=True
         )
+    elif pinned_commit:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+            source = Path(temp) / "source"
+            subprocess.run(["git", "init", "-q", source], check=True)
+            subprocess.run(["git", "-C", source, "remote", "add", "origin", url], check=True)
+            subprocess.run(["git", "-C", source, "fetch", "--depth=1", "origin", branch], check=True)
+            subprocess.run(["git", "-C", source, "switch", "--detach", branch], check=True)
+            source.rename(path)
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
@@ -287,12 +308,8 @@ def install(apps, support, core, lab, dry_run, *, with_codex=False):
             f"ChatGPT / Codex selected. Reuse a compatible CLI or install {target[0]} from {CODEX_RELEASE}."
         )
 
-    # All top-level checkouts track their upstream main/master. Shared libraries
-    # use the versions/commits declared by those apps.
     checkout(support / "aiida-aiidalab-dev", "nanotech-empa/aiida-aiidalab-dev", "main")
-    model_backend = support / "aiida-itensor-spin"
-    checkout(model_backend, "nanotech-empa/aiida-itensor-spin", "main")
-    packages = [str(model_backend)]
+    packages = []
     for name, repo, branch in APPS:
         path = apps / name
         checkout(path, repo, branch)
@@ -329,7 +346,7 @@ def install(apps, support, core, lab, dry_run, *, with_codex=False):
         "Reload the app tabs. If the AiiDA daemon is running, restart it with: verdi daemon restart"
     )
     print(
-        "In AiiDAlab Config App, Inspect updates on main fetches nanotech-empa/aiidalab-alps-files."
+        "In AiiDAlab Config App, Inspect updates with Recommended for this Setup fetches nanotech-empa/aiidalab-alps-files."
     )
     if arch.lower() in {"aarch64", "arm64"}:
         print(

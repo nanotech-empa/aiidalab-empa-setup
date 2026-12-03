@@ -162,3 +162,23 @@ def test_independent_setup_paths_do_not_change_normal_user_defaults(tmp_path):
         str(tmp_path / "ssh"),
     ]
     assert not (tmp_path / "catalog").exists() and not (tmp_path / "ssh").exists()
+
+
+def test_previous_staged_checker_can_verify_existing_tigu_modules(provider, tmp_path):
+    import hashlib
+    import shlex
+    import subprocess
+
+    config, receipt = provider
+    spec = config["runtime_provider"]
+    spec["checker"] = str(tmp_path / "new" / "missing")
+    previous = tmp_path / "previous.py"
+    previous.write_text("print(" + repr(json.dumps(receipt)) + ")")
+    spec["previous_checkers"] = [{"path": str(previous), "sha256": hashlib.sha256(previous.read_bytes()).hexdigest()}]
+    spec["previous_checker"] = {"path": str(tmp_path / "oldest"), "sha256": "0" * 64}
+
+    def run_staged_checker(args):
+        result = subprocess.run(shlex.split(args[-1]), capture_output=True, text=True)
+        return result.stdout, result.returncode == 0
+
+    assert verified_remote_provider(config, run_staged_checker)["block2"] == receipt["code_extras"]["block2"]

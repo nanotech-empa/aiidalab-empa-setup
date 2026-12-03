@@ -180,3 +180,35 @@ def test_managed_helper_remains_under_its_existing_runtime_checks(
     ok, _, plan = inspect(config, tmp_path)
     assert ok and "qe_pp_localhost" not in plan["external_code_providers"]
     assert code.full_label not in plan["unmanaged"]["codes"]
+
+
+@pytest.mark.parametrize("version,registered", [("4.0.4", True), ("4.0.4", False), ("3.1.0", True)])
+def test_wannier90_reuse_inspects_the_qe_binary(local_catalog, tmp_path, monkeypatch, version, registered):
+    from empa_setup_utils import wannier90
+
+    config, computer = local_catalog
+    path = tmp_path / "wannier90.x"
+    path.write_text(f'#!/bin/sh\ntest "$1" = -v && echo "Wannier90: {version}"\n')
+    path.chmod(0o755)
+    monkeypatch.setattr(wannier90, "qe_paths", lambda: [path])
+    config.pop("retained_support", None)
+    if registered:
+        existing = orm.InstalledCode(label="wannier90", computer=computer,
+                                     default_calc_job_plugin=wannier90.PLUGIN, filepath_executable=str(path)).store()
+    ok, message, plan = control.process_aiida_configuration(
+        config, tmp_path, None, selected_computers=["mac-localhost"], selected_codes=["local_wannier90"])
+    assert ok, message
+    tasks = {t["name"] for t in plan["tasks"]}
+    if version == "3.1.0":
+        assert "qe_wannier90" not in plan
+        assert "local_wannier90_runtime" in tasks
+    else:
+        assert "local_wannier90_runtime" not in tasks
+        assert plan["qe_wannier90"]["version"] == version
+        if registered:
+            assert plan["qe_wannier90"]["pk"] == existing.pk
+            assert "local_wannier90" not in plan["selection"]["codes"]
+            assert not plan.get("codes")
+        else:
+            assert plan["retained_codes"]["local_wannier90"]["filepath_executable"] == str(path)
+            assert plan["codes"][f"wannier90-{version}-qe@{computer.label}"]["install"]

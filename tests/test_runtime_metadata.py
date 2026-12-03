@@ -239,3 +239,30 @@ def test_model_codes_are_discovered_by_the_real_app(
         )
         is True
     )
+
+
+def test_checked_cube_capability_updates_existing_renderer_without_replacing_it(
+    tmp_path, aiida_localhost
+):
+    from empa_setup_utils.readiness import code_runtimes, manage_uenv_images
+
+    launcher = tmp_path / "cubehandler-render"
+    launcher.write_text("#!/bin/sh\n[ \"$1 $2\" = 'shrink --help' ] && echo shrink\n")
+    launcher.chmod(0o755)
+    code = orm.InstalledCode(computer=aiida_localhost, label="renderer",
+                             filepath_executable=str(launcher)).store()
+    key = "aiidalab_orca_role"
+    spec = {"computer": "local", "filepath_executable": str(launcher), "runtime_checks": [
+        {"arguments": [str(launcher), "shrink", "--help"], "contains": "shrink",
+         "code_extras": {key: "cubehandler"}}
+    ]}
+    config = {"codes": {"render": spec}, "computers": {
+        "local": {"setup": {"hostname": "localhost", "transport": "core.local"}}}}
+    assert not utils.setup_aiida_code(code.full_label, spec)
+    assert manage_uenv_images(code_runtimes(config, ["render"]))
+    assert utils.setup_aiida_code(code.full_label, spec)
+    assert orm.load_code(code.full_label).uuid == code.uuid
+    assert orm.load_code(code.uuid).base.extras.get(key) == "cubehandler"
+    launcher.write_text("#!/bin/sh\nexit 2\n")
+    assert not manage_uenv_images(code_runtimes(config, ["render"]))
+    assert not utils.setup_aiida_code(code.full_label, spec)
