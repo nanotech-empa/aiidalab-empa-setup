@@ -90,6 +90,8 @@ def manage_uenv_images(requirements):
     mounted = set()
     for item in requirements:
         if isinstance(item, dict):
+            config = item.get("code_config", {})
+            config.pop("_checked_code_extras", None)
             host, image, view, executable = (
                 item[name] for name in ("host", "image", "view", "executable")
             )
@@ -217,6 +219,7 @@ def manage_uenv_images(requirements):
                     )
                 return False
         if isinstance(item, dict):
+            checked_extras = {}
             checks = list(item.get("checks", []))
             manifest_spec = item.get("manifest")
             if manifest_spec:
@@ -238,6 +241,7 @@ def manage_uenv_images(requirements):
                         f"❌ Dependency/capability check failed for {item['code_key']}: {output}"
                     )
                     return False
+                checked_extras.update(check.get("code_extras", {}))
                 if check.get("manifest"):
                     try:
                         manifest = json.loads(output)
@@ -279,6 +283,8 @@ def manage_uenv_images(requirements):
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     print(f"❌ Runtime metadata check failed: {error}")
                     return False
+            if checked_extras:
+                config["_checked_code_extras"] = checked_extras
     print(
         "✅ Selected runtime checks passed on login hosts. Compute-node validation remains separate."
     )

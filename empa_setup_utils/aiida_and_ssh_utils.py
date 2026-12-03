@@ -136,7 +136,7 @@ def compare_code_configuration(code_label, repository_code_data):
             exported_setup = yaml.safe_load(file)
 
     for entry in repository_code_data:
-        if entry in {"runtime_checks", "manifest", "architectures", "deployments", "install_help", "runtime_receipt", "_runtime_extras", "_runtime_manifest", "runtime_provider"}:
+        if entry in {"runtime_checks", "manifest", "architectures", "deployments", "install_help", "runtime_receipt", "_runtime_extras", "_checked_code_extras", "_runtime_manifest", "runtime_provider"}:
             continue
         
         #str1, str2 = remove_placeholders(normalize_text(str(repository_code_data[entry])), normalize_text(str(exported_setup.get(entry, ""))))
@@ -324,6 +324,13 @@ def setup_aiida_code(code_name, code_config, hide=False, pktorelabel=False, inst
     runtime_extras = verified_code_metadata(code_config, run_command) if install else {}
     if install:
         runtime_extras.update(verified_remote_provider(code_config, run_command))
+    capability_extras = {
+        key: value for check in code_config.get("runtime_checks", [])
+        for key, value in check.get("code_extras", {}).items()
+    }
+    if capability_extras and capability_extras != code_config.get("_checked_code_extras"):
+        print(f"❌ The capability checks for '{code_name}' must pass before registration.")
+        return False
     relabeled = relabel(code) if pktorelabel else code
     if pktorelabel:
         output, success = run_command(["verdi", "code", "relabel", str(pktorelabel), relabeled])
@@ -368,6 +375,9 @@ def setup_aiida_code(code_name, code_config, hide=False, pktorelabel=False, inst
             from aiida.orm import load_code
             load_code(code_name).base.extras.set_many(runtime_extras)
         print(f"✅ Successfully set up code '{code_name}'.")
+    if capability_extras and (install or not (hide or pktorelabel)):
+        from aiida.orm import load_code
+        load_code(code_name).base.extras.set_many(capability_extras)
     return True
         
 def check_ssh_config(config_path, config_from_yaml, ssh_settings=None):
