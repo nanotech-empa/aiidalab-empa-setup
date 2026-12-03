@@ -21,7 +21,11 @@ from empa_setup_utils.aiida_and_ssh_utils import (
     unfinished_processes_for_computers,
     update_ssh_config,
 )
-from empa_setup_utils.applications import codes_for_computer_choices, discover_applications, requires_orca_archive
+from empa_setup_utils.applications import (
+    codes_for_computer_choices,
+    discover_applications,
+    requires_orca_archive,
+)
 from empa_setup_utils.calcjob_plugins import install_skeaf_plugins
 from empa_setup_utils.configuration import load_config_bundle
 from empa_setup_utils.connection_help import connection_guide, connection_help_html
@@ -30,12 +34,21 @@ from empa_setup_utils.control import (
     check_repository,
     config_path,
     get_config,
+    has_pending_updates,
     inspected_revision_is_current,
     manage_uenv_images,
     setup_codes,
     setup_computers,
+    task_title,
 )
-from empa_setup_utils.orca_download import FACCTS_DOWNLOADS, LOGIN, REGISTER, DownloadError, download_archive, site_source
+from empa_setup_utils.orca_download import (
+    FACCTS_DOWNLOADS,
+    LOGIN,
+    REGISTER,
+    DownloadError,
+    download_archive,
+    site_source,
+)
 from empa_setup_utils.readiness import code_runtimes
 from empa_setup_utils.repo_utils import (
     BRANCH,
@@ -884,6 +897,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
                 "refresh or renew it, then inspect again. See the SSH connection help section."
             )
             return
+        self.update_message.value = "Checking selected registrations and runtimes…"
         msg, self.updates_needed = check_for_updates(
             self.config, self.selected_grant(), **self.selection_arguments()
         )
@@ -902,13 +916,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             if running
             else ""
         )
-        actions = any(
-            self.updates_needed.get(key)
-            for key in ("computers", "codes", "ssh_config", "tasks")
-        )
-        self.start_button.disabled = (
-            running or not actions or bool(self.updates_needed.get("blocked"))
-        )
+        self.start_button.disabled = running or not has_pending_updates(self.updates_needed) or bool(self.updates_needed.get("blocked"))
 
     def _clear_progress(self):
         self.progress.children = ()
@@ -955,12 +963,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
     def _install_task(self, task):
         computer = task["computer"]
         host = self.config["computers"][computer].get("display_name", computer)
-        name = task["name"].removeprefix("local_").removeprefix("tigu_").removeprefix("daint_")
-        name = name.removeprefix("modules_").removesuffix("_runtime")
-        labels = {"cp2k_spm": "CP2K and SPM tools", "orca_helpers": "ORCA helpers",
-                  "orca": "ORCA", "cp2k": "CP2K", "qe": "Quantum ESPRESSO",
-                  "ppafm": "PPAFM", "wannier90": "Wannier90", "pythtb": "PythTB"}
-        title = labels.get(name, name.replace("_", " ").capitalize())
+        title = task_title(task)
         return self._run_step(f"Installing {title} on {host}", execute_setup_tasks,
                               [task], self.config, visible=True)
 
@@ -991,6 +994,9 @@ class ConfigAiiDAlabApp(ipw.VBox):
         msg, fresh = check_for_updates(
             self.config, self.selected_grant(), **self.selection_arguments()
         )
+        if fresh and not has_pending_updates(fresh):
+            self.update_message.value = msg
+            return
         running, _ = unfinished_processes_for_computers(self.affected_computer_labels())
         if (
             not fresh
@@ -1022,7 +1028,14 @@ class ConfigAiiDAlabApp(ipw.VBox):
             ):
                 self.update_message.value = "❌ SSH check failed. Review the diagnostic below and inspect again."
                 return
-        requirements = code_runtimes(self.config, chosen.get("codes", []))
+        keys_to_check = set(chosen.get("codes", ()))
+        if self.config.get("_automatic_codes"):
+            pending = set(fresh.get("pull_images_for", ())) | set(fresh.get("install_skeaf", ()))
+            pending.update(change["code_key"] for change in fresh.get("codes", {}).values() if "code_key" in change)
+            for task in fresh.get("tasks", ()):
+                pending.update(task.get("codes", ()))
+            keys_to_check &= pending
+        requirements = code_runtimes(self.config, keys_to_check)
         images = list(
             dict.fromkeys(
                 (item["host"], item["image"], item["view"], None)
@@ -1101,7 +1114,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             for label, update in updates.items():
                 key = update["code_key"]
                 if key not in failed and not self._run_step(
-                    f"Registering {label}", lambda: setup_codes({label: update}, self.config)[0]
+                    f"Registering {label}", lambda changes: setup_codes(changes, self.config)[0], {label: update}
                 ):
                     failed[key] = "AiiDA registration failed. See the log."
         elif not self._run_step("Registering selected codes", lambda: setup_codes(updates, self.config)[0]):

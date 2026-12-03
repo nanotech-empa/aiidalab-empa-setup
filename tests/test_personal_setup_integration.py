@@ -146,6 +146,40 @@ def test_personal_configuration_creates_local_computer_and_code_without_ssh(
         assert code.with_mpi is False
         assert str(code.filepath_executable) == "/bin/true"
         assert not (tmp_path / "ssh").exists()
+        widget.check_button.click()
+        assert widget.start_button.disabled
+        assert "Everything is up to date" in widget.update_message.value
+        assert not widget.updates_needed.get("codes")
+        assert not widget.updates_needed["tasks"]
+        assert not widget.progress.children
+        # Add one component to the same app. The existing registration must stay put.
+        helper = tmp_path / "helper"
+        config["codes"]["helper"] = {**config["codes"]["true"], "label": "helper", "filepath_executable": str(helper)}
+        config["applications"]["fixture"]["codes"].append("helper")
+        config["setup_tasks"]["local_helper_runtime"] = {
+            "computer": "mac-localhost", "codes": ["helper"], "commands": [
+                {"type": "local", "arguments": ["cp", "/bin/true", str(helper)], "stream": True}
+            ],
+        }
+        path.write_text(yaml.safe_dump(config))
+        widget.check_button.click()
+        assert not widget.start_button.disabled, widget.update_message.value
+        assert list(widget.updates_needed["codes"]) == ["helper@personal-test"]
+        assert [task["name"] for task in widget.updates_needed["tasks"]] == ["local_helper_runtime"]
+        widget.start_button.click()
+        helper_uuid = orm.load_code("helper@personal-test").uuid
+        assert helper.is_file()
+        helper.unlink()
+        widget.check_button.click()
+        assert not widget.start_button.disabled
+        assert not widget.updates_needed.get("codes")
+        assert [task["name"] for task in widget.updates_needed["tasks"]] == ["local_helper_runtime"]
+        widget.start_button.click()
+        assert helper.is_file()
+        assert orm.load_code("helper@personal-test").uuid == helper_uuid
+        assert orm.load_code("true@personal-test").uuid == code.uuid
+        widget.check_button.click()
+        assert widget.start_button.disabled and not widget.progress.children
         # Hosted mode removes local resources and invalidates the personal plan.
         widget.deployment.value = "hosted"
         assert (

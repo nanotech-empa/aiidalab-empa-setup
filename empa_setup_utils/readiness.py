@@ -1,14 +1,17 @@
 """Runtime preflight checks for selected codes; never repair remote permissions."""
 
+import hashlib
+import io
 import json
 import platform
 import re
 import shlex
 import struct
+from contextlib import redirect_stdout
 from pathlib import Path
 
-from .aiida_and_ssh_utils import run_command, run_command_capture
 from . import wannier90
+from .aiida_and_ssh_utils import run_command, run_command_capture
 from .runtime_metadata import verified_code_metadata, verified_remote_provider
 
 UENV_GUIDE = "https://docs.cscs.ch/software/uenv/management/#migration-to-ritom"
@@ -81,10 +84,11 @@ def report_uenv_failure(host, image, output):
         print(f"Path access diagnostics:\n{detail}")
 
 
-def manage_uenv_images(requirements):
+def manage_uenv_images(requirements, *, missing_images=None):
     """Pull missing selected images and test the mount/view even when already listed.
 
     A login-node mount check cannot certify Slurm/compute-node launch readiness.
+    With a missing_images set, inspection records absent images without pulling.
     Accept historical (host, image) pairs as well as full runtime requirements.
     """
     available = {}
@@ -153,6 +157,9 @@ def manage_uenv_images(requirements):
                     line.split()[0] for line in listed.splitlines() if line.strip()
                 }
             if image not in available[host]:
+                if missing_images is not None:
+                    missing_images.add(item["code_key"])
+                    return False
                 # Do not require registry access for an image already installed.
                 output, ok = remote_command(host, ["uenv", "image", "pull", image])
                 if not ok and not image.startswith("service::"):
@@ -196,6 +203,8 @@ def manage_uenv_images(requirements):
         ):
             # Slurm activates the uenv/view before running the Code prepend text.
             body = prepend + "\n" + shlex.join(arguments)
+            if missing_images is not None:
+                body = "export PYTHONDONTWRITEBYTECODE=1\n" + body
             args = [*launch, "/bin/bash", "-ec", body]
             if local:
                 return run_command_capture(args) if capture else run_command(args)
@@ -294,4 +303,79 @@ def manage_uenv_images(requirements):
     print(
         "✅ Selected runtime checks passed on login hosts. Compute-node validation remains separate."
     )
+    return True
+
+
+def inspect_runtimes(config, keys, available_computers):
+    """Check the selected capabilities without installing or pulling anything."""
+    ready, missing_images, diagnostics = set(), set(), {}
+    for item in code_runtimes(config, keys):
+        key = item["code_key"]
+        computer = item["code_config"]["computer"]
+        if item["transport"] != "core.local" and computer not in available_computers:
+            continue
+        # The Apply checks save verified metadata in code_config for registration.
+        # Keep those transient fields out of the inspected catalog and the plan.
+        item["code_config"] = dict(item["code_config"])
+        with redirect_stdout(io.StringIO()) as output:
+            if manage_uenv_images([item], missing_images=missing_images):
+                ready.add(key)
+            else:
+                diagnostics[key] = output.getvalue().strip()
+    return ready, missing_images, diagnostics
+
+
+def task_is_current(task, config, ready, selected, available_computers):
+    """Require evidence for both the selected executables and their installer."""
+    keys = set(task.get("codes", ())) & selected
+    if "installed_when" in task or "installed_tree" in task:
+        computer = config["computers"][task["computer"]]
+        if task["computer"] not in available_computers:
+            return False
+        host = computer.get("ssh_host", computer["setup"]["hostname"])
+        if "installed_when" in task:
+            _, ok = remote_command(host, task["installed_when"])
+            return ok
+        tree = task["installed_tree"]
+        source, destination = Path(tree["source"]), Path(tree["destination"])
+        expected = []
+        paths = []
+        for path in sorted(source.rglob("*")):
+            if path.is_file():
+                name = str(destination / path.relative_to(source))
+                with path.open("rb") as stream:
+                    expected.append(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {name}")
+                paths.append(name)
+        if not paths:
+            return False
+        result = remote_command(host, ["sha256sum", "--", *paths], capture=True)
+        return result.returncode == 0 and result.stdout.splitlines() == expected
+    if not keys or not keys <= ready:
+        return False
+    # The native catalog installers have a read-only planning mode which verifies
+    # the selected recipe and prefix. ORCA also has a separate MPI receipt.
+    checked = set()
+    for command in task.get("commands", []):
+        args = command.get("arguments", [])
+        if command.get("type") != "local" or len(args) < 2 or Path(args[1]).name not in {
+            "install-local-runtime.py", "install-orca-runtime.py",
+            "apply-local-pythtb.py", "prepare-itensor-runtime.py",
+        }:
+            continue
+        script_dir = Path(config["variables"]["config_files"]) / "scripts"
+        if Path(args[1]).parent != script_dir or args[0] != config["variables"]["local_python"]:
+            return False
+        probe = tuple(arg for arg in args if arg != "--execute")
+        if probe in checked:
+            continue
+        checked.add(probe)
+        result = run_command_capture(list(probe))
+        try:
+            receipt = json.loads(result.stdout)
+        except (TypeError, ValueError):
+            return False
+        if result.returncode or not isinstance(receipt, dict) or receipt.get("status") not in {
+            "MATCHING_EXISTING_RUNTIME", "INSTALLED_AND_CHECKED",
+        }:
+            return False
     return True

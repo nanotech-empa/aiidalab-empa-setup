@@ -142,6 +142,8 @@ settings. **Configuration source** is available in a collapsed section for previ
 review; opening the app uses the cached branch without fetching.
 
 Schema5 introduces this app-owned requirement mapping and single-target UI.
+For installed-app selections, **Inspect updates** checks the selected registrations and runtime availability. When the selection is current, it shows **Everything is up to date** and disables **Apply updates**. A missing registration can reuse its installed executable. Apply runs the installers listed in the inspected plan. Details from a failed step appear below the progress list.
+
 Older setup consumers refuse schema5 before Apply. Install the matching setup
 and catalog together. The lower-level explicit selection API remains available
 for maintainers and isolated tests; it is not a normal user-facing Code selector.

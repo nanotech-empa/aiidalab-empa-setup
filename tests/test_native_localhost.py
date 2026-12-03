@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 from aiida import orm
-from aiida.engine import run_get_node
 from aiida.cmdline.commands.cmd_verdi import verdi
+from aiida.engine import run_get_node
 from click.testing import CliRunner
 
 from empa_setup_utils import aiida_and_ssh_utils, control
@@ -208,11 +208,16 @@ def test_fresh_widget_installs_missing_plugins_and_registers_executables(
         for attempt in range(2):
             widget.check_button.click()
             plan = widget.updates_needed
-            assert not widget.start_button.disabled, widget.update_message.value
             assert set(plan["selection"]["codes"]) == set(keys)
             assert plan.get("install_skeaf", []) == (["local_skeaf", "local_wan2skeaf"] if attempt == 0 else [])
-            widget.start_button.click()
-            assert "Selected configuration applied" in widget.update_message.value, widget.update_message.value
+            if attempt == 0:
+                assert not widget.start_button.disabled, widget.update_message.value
+                widget.start_button.click()
+                assert "Selected configuration applied" in widget.update_message.value, widget.update_message.value
+            else:
+                assert widget.start_button.disabled, widget.update_message.value
+                assert "Everything is up to date" in widget.update_message.value
+                assert not plan["tasks"] and not plan.get("codes")
             ids.append({})
             for key in keys:
                 spec = widget.config["codes"][key]
@@ -222,6 +227,6 @@ def test_fresh_widget_installs_missing_plugins_and_registers_executables(
                 assert code.default_calc_job_plugin == spec["default_calc_job_plugin"]
                 ids[-1][key] = str(code.uuid)
         assert ids[0] == ids[1]
-        print("Native widget registrations after two Apply clicks:", ids[1])
+        print("Native widget registrations after Apply and a second Inspect:", ids[1])
     finally:
         widget.close()
