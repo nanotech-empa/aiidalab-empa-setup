@@ -71,21 +71,28 @@ def apply_twice(aiida_profile, tmp_path, monkeypatch, *, codes, task, prefix_set
     os.getenv("TEST_NATIVE_ORCA_HELPERS") != "1",
     reason="requires native helper downloads",
 )
-def test_clean_install_and_repeat_keep_both_localhost_codes(
+def test_clean_install_and_repeat_keep_localhost_orca_helpers(
     aiida_profile, tmp_path, monkeypatch
 ):
     codes = apply_twice(
         aiida_profile,
         tmp_path,
         monkeypatch,
-        codes=["local_orca_tools", "local_orca_dyson"],
+        codes=["local_orca_tools", "local_orca_dyson", "local_orca_character"],
         task="local_orca_helpers",
         prefix_setting="local_orca_helpers_prefix",
     )
     assert {Path(code.filepath_executable).name for code in codes.values()} == {
         "orca-tools",
         "orca-dyson",
+        "orca-character",
     }
+    from aiida_empa_orca.pdos_workflow import available_codes
+
+    worker = codes["local_orca_character"]
+    assert available_codes(worker.computer.uuid)["character"] == [
+        (worker.full_label, str(worker.uuid))
+    ]
 
 
 @pytest.mark.skipif(

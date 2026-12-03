@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: nanotech-empa/aiidalab-alps-files
-          ref: f65a455ece8d24ed107e1d5958a6f963143f72f4
+          ref: 273ca9608920c8622777cc28da33fc08560fffb3
           path: companion-catalog
       - uses: actions/setup-python@v7
         with:
@@ -36,7 +36,7 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           EMPA_SETUP_CATALOG: ${{ github.workspace }}/companion-catalog/config.yml
         run: python -m pytest -q tests
-      - name: Install and register both native ORCA helpers twice
+      - name: Install and register the three native ORCA helpers twice
         if: matrix.aiidalab == '26.10.0'
         env:
           AIIDA_PATH: ${{ runner.temp }}/native-helper-test-profile
@@ -44,8 +44,8 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           TEST_NATIVE_ORCA_HELPERS: '1'
         run: |
-          python -m pip install 'aiida-empa-orca @ git+https://github.com/nanotech-empa/aiidalab-orca.git@4d92f718aa3d51e055dbe593ab6444fe7322ecbc#subdirectory=backend'
-          python -m pytest -q -s tests/test_native_localhost.py -k both_localhost_codes
+          python -m pip install 'aiida-empa-orca @ git+https://github.com/nanotech-empa/aiidalab-orca.git@6322a4c6605cafa746d03c21bf7b492796999f2d#subdirectory=backend'
+          python -m pytest -q -s tests/test_native_localhost.py -k localhost_orca_helpers
       - name: Provision the native conda installer
         if: matrix.aiidalab == '26.10.0'
         run: |

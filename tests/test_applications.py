@@ -492,7 +492,7 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
         widget.catalog, widget.installed_applications, {"mac-localhost"}
     )
     licensed = {"local_orca", "local_orca_plot", "local_orca_2json"}
-    assert len(widget.installed_applications) == 9 and len(required) == 26
+    assert len(widget.installed_applications) == 9 and len(required) == 27
     assert set(plan["selection"]["codes"]) == required - licensed
     assert {
         "local_cp2k",
@@ -500,6 +500,7 @@ def test_complete_localhost_inspection_with_and_without_vendor_access(
         "local_block2",
         "local_orca_tools",
         "local_orca_dyson",
+        "local_orca_character",
     } <= required
     assert widget.orca_provider.value == "faccts"
     widget.orca_account.value = "customer-fixture"
