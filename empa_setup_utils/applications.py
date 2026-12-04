@@ -125,7 +125,7 @@ def prepare_applications(config, applications=None):
     return config
 
 
-def find_licensed_orca_archive(config, work_path=None):
+def find_licensed_orca_archive(config, work_path=None, *, alternative=None):
     """Find only the exact reviewed vendor archive in the user's Files/Work area."""
     variables = config.get("variables", {})
     if variables.get("local_orca_archive"):
@@ -134,6 +134,7 @@ def find_licensed_orca_archive(config, work_path=None):
     expected = variables.get("local_orca_archive_sha256")
     if not expected or not work.is_dir():
         return
+    fallback_path = None
     for path in work.iterdir():
         if (
             path.is_symlink()
@@ -146,6 +147,11 @@ def find_licensed_orca_archive(config, work_path=None):
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
-        if digest.hexdigest() == expected:
+        actual = digest.hexdigest()
+        if actual == expected:
             variables["local_orca_archive"] = str(path)
             return
+        if alternative and actual == alternative["local_orca_archive_sha256"]:
+            fallback_path = path
+    if fallback_path:
+        variables.update(alternative, local_orca_archive=str(fallback_path))

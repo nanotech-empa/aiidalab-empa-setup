@@ -46,6 +46,7 @@ from empa_setup_utils.orca_download import (
     LOGIN,
     REGISTER,
     DownloadError,
+    archive_selection,
     download_archive,
     site_source,
 )
@@ -672,7 +673,8 @@ class ConfigAiiDAlabApp(ipw.VBox):
             return
         self.orca_download_button.disabled = True
         try:
-            reason = self._acquire_orca(self.catalog["variables"])
+            variables = self.catalog["variables"]
+            reason = self._acquire_orca({**variables, **archive_selection(variables, self.orca_provider.value)})
             self.update_message.value = self.orca_status.value if reason else (
                 self.orca_status.value + " Click Inspect updates, then Apply updates to install and register ORCA."
             )
@@ -702,6 +704,7 @@ class ConfigAiiDAlabApp(ipw.VBox):
             "branch": self.config_branch_widget.value,
             "deployment": self.deployment.value,
             "automatic_codes": True,
+            "orca_provider": self.orca_provider.value,
             "selected_applications": self.selected_applications(),
             "orca_download_available": bool(site_source() or (self.orca_account.value.strip() and self.orca_password.value)),
             "install_local_runtimes": self.install_local_runtimes.value,

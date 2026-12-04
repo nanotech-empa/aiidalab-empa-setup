@@ -162,9 +162,10 @@ def test_live_forum_form_requires_its_own_session_token(acquisition, cookie):
 @pytest.mark.parametrize("arch", ["arm64", "x86-64"])
 def test_faccts_customer_login_uses_exact_archive_and_private_cache(acquisition, arch):
     variables, data, session = acquisition
-    filename = variables["local_orca_archive_name"].replace("x86-64", arch)
+    full = variables["local_orca_archive_name"].replace("x86-64", arch)
+    nodmrg = full.replace(".tar.xz", "_nodmrg.tar.xz")
+    filename, other = (nodmrg, full) if arch == "x86-64" else (full, nodmrg)
     variables["local_orca_archive_name"] = filename
-    other = filename.replace(".tar.xz", "_nodmrg.tar.xz")
     listing = (f'<a href="/customer/other">{other}</a>'
                f'<a href="/customer/archive">{filename}</a>').encode()
     session.get.side_effect = [

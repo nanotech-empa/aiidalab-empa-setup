@@ -27,7 +27,7 @@ from .applications import (
 from .calcjob_plugins import SKEAF_PLUGINS
 from .configuration import load_config_bundle, resolve_variables
 from .external_codes import external_codes_html, inspect_external_codes
-from .orca_download import cache_path
+from .orca_download import archive_selection, cache_path
 from .readiness import (
     inspect_runtimes,
     task_is_current,
@@ -120,6 +120,7 @@ def get_config(
     automatic_codes=False,
     orca_download_available=False,
     selected_applications=None,
+    orca_provider="forum",
 ):
     """Render the configuration already on disk without fetching or switching Git."""
     file_path = file_path or configuration_file
@@ -166,7 +167,11 @@ def get_config(
                 }
             computers = data["computers"] if selected_computers is None else selected_computers
             if requires_orca_archive(data, requested_codes(data, computers)):
-                find_licensed_orca_archive(data)
+                selection = archive_selection(variables, orca_provider)
+                original = {key: variables[key] for key in selection}
+                variables.update(selection)
+                if not (Path(variables.get("local_orca_root", "/")) / "orca").is_file():
+                    find_licensed_orca_archive(data, alternative=original)
                 if install_local_runtimes and variables.get("local_orca_archive_name") and not variables.get("local_orca_archive") and not (Path(variables["local_orca_root"]) / "orca").is_file():
                     target = cache_path(variables)
                     if target.is_file() or orca_download_available:
