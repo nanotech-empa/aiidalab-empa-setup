@@ -1,6 +1,7 @@
 """Automatic app requirements and the normal setup UI; no scientific execution."""
 
 import hashlib
+import json
 import os
 from copy import deepcopy
 from importlib import metadata
@@ -442,19 +443,94 @@ def test_hidden_empty_archive_setting_does_not_override_a_verified_work_upload(
     monkeypatch.setattr(
         control,
         "find_licensed_orca_archive",
-        lambda data: applications.find_licensed_orca_archive(data, work),
+        lambda data, **kw: applications.find_licensed_orca_archive(data, work, **kw),
     )
     ok, message, rendered = control.get_config(
         file_path=CATALOG,
         deployment="personal",
         selected_computers=["mac-localhost"],
         automatic_codes=True,
-        settings={"local_orca_archive": ""},
+        settings={"local_orca_archive": "", "local_orca_root": str(tmp_path / "fresh")},
     )
     assert ok, message
     assert rendered["variables"]["local_orca_archive"] == str(archive)
     command = rendered["setup_tasks"]["local_orca_runtime"]["commands"][0]["arguments"]
     assert command[command.index("--archive") + 1] == str(archive)
+
+
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_faccts_download_and_apply_select_same_reviewed_package(
+    automatic_widget, discovery, monkeypatch, tmp_path, arch
+):
+    _, _, _, install = discovery
+    install("orca")
+    monkeypatch.setattr("platform.machine", lambda: arch)
+    monkeypatch.setattr(start, "check_repository", lambda **kw: (True, ""))
+    monkeypatch.setattr(control, "find_licensed_orca_archive", lambda data, **kw: None)
+    monkeypatch.setattr(control, "get_local_commit", lambda: "paired-catalog")
+    widget = automatic_widget
+    widget.synchronize_for_inspection()
+    widget.refresh_applications()
+    widget.app_checkboxes["mac-localhost"]["orca"].value = True
+    variables = load_config_bundle(CATALOG)["variables"]
+    intel = arch == "x86_64"
+    prefix = "local_orca_faccts_archive_" if intel else "local_orca_archive_"
+    name, digest = variables[prefix + "name"], variables[prefix + "sha256"]
+    cached = tmp_path / digest / name
+
+    def obtain(selected, *args, **kwargs):
+        assert selected["local_orca_archive_name"] == name
+        assert selected["local_orca_archive_sha256"] == digest
+        assert kwargs["provider"] == "faccts"
+        cached.parent.mkdir()
+        cached.touch()
+        return cached
+
+    monkeypatch.setattr(start, "download_archive", obtain)
+    monkeypatch.setattr(control, "cache_path", lambda selected: tmp_path / selected["local_orca_archive_sha256"] / selected["local_orca_archive_name"])
+    widget.orca_account.value = "fixture"
+    widget.orca_password.value = "fixture"
+    widget.download_orca_only(None)
+    assert name in widget.orca_status.value and not widget.orca_password.value
+
+    root = tmp_path / "installed"
+    def inspect():
+        arguments = widget.config_arguments()
+        arguments["settings"]["local_orca_root"] = str(root)
+        ok, message, config = control.get_config(**arguments)
+        assert ok, message
+        return config
+
+    config = inspect()
+    assert config["_acquire_orca"] and config["variables"]["local_orca_archive"] == str(cached)
+    for command in config["setup_tasks"]["local_orca_runtime"]["commands"][::2]:
+        args = command["arguments"]
+        assert args[args.index("--archive") + 1] == str(cached)
+        assert args[args.index("--sha256") + 1] == digest
+    if intel:
+        root.mkdir()
+        (root / "orca").touch()
+        receipt = root / "empa-orca-runtime.json"
+        full_digest = variables["local_orca_archive_sha256"]
+        receipt.write_text(json.dumps({"archive_sha256": full_digest}))
+        assert inspect()["variables"]["local_orca_archive_sha256"] == full_digest
+        widget.orca_provider.value = "forum"
+        receipt.write_text(json.dumps({"archive_sha256": digest}))
+        assert inspect()["variables"]["local_orca_archive_sha256"] == digest
+
+
+def test_earlier_intel_work_upload_is_reused_and_faccts_upload_has_priority(tmp_path):
+    full = tmp_path / "orca-full.tar.xz"
+    full.write_bytes(b"full")
+    alternative = {"local_orca_archive_name": full.name, "local_orca_archive_sha256": hashlib.sha256(b"full").hexdigest()}
+    faccts = tmp_path / "orca-nodmrg.tar.xz"
+    selected = {"local_orca_archive_name": faccts.name, "local_orca_archive_sha256": hashlib.sha256(b"nodmrg").hexdigest()}
+    for expected, archive in ((alternative, full), (selected, faccts)):
+        config = {"variables": selected.copy()}
+        if archive == faccts:
+            faccts.write_bytes(b"nodmrg")
+        applications.find_licensed_orca_archive(config, tmp_path, alternative=alternative)
+        assert config["variables"] == dict(expected, local_orca_archive=str(archive))
 
 
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])

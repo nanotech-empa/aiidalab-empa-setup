@@ -1,6 +1,7 @@
 """Acquire the selected ORCA archive in the user's own licensed session."""
 
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -39,6 +40,28 @@ def site_source():
     import platform
 
     return os.environ.get(f"EMPA_ORCA_ARCHIVE_URL_{platform.machine().upper()}", "")
+
+
+def archive_selection(variables, provider):
+    """Return the catalog overrides for acquisition or reuse of an installed build."""
+    if not variables.get("local_orca_faccts_archive_name"):
+        return {}
+    faccts = {
+        "local_orca_archive_name": variables["local_orca_faccts_archive_name"],
+        "local_orca_archive_sha256": variables["local_orca_faccts_archive_sha256"],
+    }
+    root = Path(variables["local_orca_root"])
+    if (root / "orca").is_file():
+        # The installer independently verifies ownership and the recorded files.
+        # Select only a known catalog digest when the account provider has changed.
+        try:
+            receipt = json.loads((root / "empa-orca-runtime.json").read_text())
+        except (OSError, ValueError):
+            receipt = {}
+        if isinstance(receipt, dict) and receipt.get("archive_sha256") == faccts["local_orca_archive_sha256"]:
+            return faccts
+        return {}
+    return faccts if provider == "faccts" and not site_source() else {}
 
 
 def _forum_url(base, href):
