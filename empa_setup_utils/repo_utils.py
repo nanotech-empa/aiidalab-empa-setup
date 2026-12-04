@@ -14,7 +14,7 @@ GIT_URL = "https://github.com/nanotech-empa/aiidalab-alps-files.git"  # files ne
 GIT_REMOTE = "origin"
 BRANCH = "main"
 PAIRED_SOURCE = "Recommended for this Setup"
-PAIRED_REVISION = "15eeba99822a48dd4c8b737c4b2c8b53015bcb37"
+PAIRED_REVISION = "591495b54d04ebd77d9a16b91e10f5b3d6ffdaac"
 
 
 def _run_git(args, cwd=None, check=True):

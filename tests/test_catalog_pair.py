@@ -204,7 +204,7 @@ def test_real_module_catalog_is_scoped_and_has_no_local_paths(
     assert set(selected_ssh_config(config, computers)) <= {"tigu", "ela.cscs.ch"}
 
 
-def test_daint_private_model_uses_selected_account_and_shared_native_image(monkeypatch):
+def test_daint_model_uses_shared_image_without_a_per_account_installer(monkeypatch):
     monkeypatch.setattr(
         control, "get_local_commit", lambda: "reviewed-fixture-revision"
     )
@@ -219,24 +219,18 @@ def test_daint_private_model_uses_selected_account_and_shared_native_image(monke
         },
     )
     assert ok, message
-    tasks = installation_tasks(config, {"daint.alps"}, {"daint_itensor_gs"})
-    assert {task["name"] for task in tasks} == {
-        "daint_directories",
-        "daint_mps_wrapper",
-        "daint_model_runtime",
-    }
-    model_task = next(task for task in tasks if task["name"] == "daint_model_runtime")
-    args = model_task["commands"][0]["arguments"]
-    assert args[args.index("--account") + 1] == "mr820"
-    assert args[args.index("--root") + 1] == "/users/cpi/opt/empa-native-20261116"
-    for key in ("daint_itensor_gs", "daint_itensor_segment"):
+    keys = {"daint_itensor_gs", "daint_itensor_segment"}
+    tasks = installation_tasks(config, {"daint.alps"}, keys)
+    assert {task["name"] for task in tasks} == {"daint_directories", "daint_mps_wrapper"}
+    assert config["computers"]["daint.alps"]["setup"]["label"] == "daint.alps_mr820"
+    for key, driver in (("daint_itensor_gs", "gs"), ("daint_itensor_segment", "segment")):
         code = config["codes"][key]
-        assert code["runtime_receipt"]["host"] == "daint.alps.cscs.ch"
-        assert code["runtime_receipt"]["image"] in code["prepend_text"]
-        assert (
-            "/users/cpi/opt/empa-native-20261116/model-4f7f2f963b/"
-            in code["filepath_executable"]
-        )
+        receipt = code["runtime_receipt"]
+        assert receipt["host"] == "daint.alps.cscs.ch"
+        assert receipt["image"] == "empa-itensor/4f7f2f96:3152375094"
+        assert f"#SBATCH --uenv={receipt['image']}" in code["prepend_text"]
+        assert receipt["path"] == "/user-environment/native/itensor/empa-model-runtime.json"
+        assert code["filepath_executable"] == f"/user-environment/native/itensor/bin/itensor-spin-{driver}"
 
 
 def test_complete_machine_policy_and_modern_worker_task(monkeypatch):
