@@ -173,3 +173,45 @@ def test_existing_unusable_cli_is_preserved(installer, tmp_path, monkeypatch):
     with pytest.raises(FileExistsError, match="existing Codex path"):
         installer.install_codex(installer.codex_target("aarch64"))
     assert dest.read_text() == "existing"
+
+
+@pytest.mark.parametrize("revision", [None, "ab" * 20])
+def test_siesta_is_an_explicit_immutable_development_selection(
+    installer, tmp_path, monkeypatch, revision
+):
+    sources = []
+    monkeypatch.setattr(
+        installer, "checkout", lambda path, repo, ref: sources.append((path, repo, ref))
+    )
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: None)
+    installer.install(
+        tmp_path / "apps",
+        tmp_path / "opt",
+        "2.9.4",
+        "26.10.0",
+        True,
+        siesta_revision=revision,
+    )
+    selected = [
+        (path, ref)
+        for path, repo, ref in sources
+        if repo == "nanotech-empa/aiidalab-empa-siesta"
+    ]
+    assert selected == ([(tmp_path / "apps/siesta", revision)] if revision else [])
+
+
+def test_siesta_moving_revision_is_rejected_before_checkout(
+    installer, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        installer, "checkout", lambda *a: pytest.fail("No checkout before validation")
+    )
+    with pytest.raises(ValueError, match="immutable SIESTA commit"):
+        installer.install(
+            tmp_path / "apps",
+            tmp_path / "opt",
+            "2.9.4",
+            "26.10.0",
+            True,
+            siesta_revision="newfeatures",
+        )

@@ -12,7 +12,7 @@ pytest_plugins = ["aiida.tools.pytest_fixtures"]
 
 
 def test_running_work_guard_checks_only_affected_computers(
-    aiida_profile, aiida_localhost
+    aiida_profile_clean, aiida_localhost
 ):
     from aiida.common.links import LinkType
     from plumpy import ProcessState

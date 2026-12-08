@@ -271,6 +271,11 @@ def main():
         action="store_true",
         help="reuse or install the full official Codex package for optional ChatGPT sign-in",
     )
+    parser.add_argument(
+        "--with-siesta",
+        metavar="COMMIT",
+        help="include a reviewed SIESTA development revision (full 40-character commit)",
+    )
     args = parser.parse_args()
     if sys.version_info < (3, 12) or platform.system() != "Linux":
         sys.exit("Run inside the Linux AiiDAlab container with Python 3.12 or newer.")
@@ -295,10 +300,26 @@ def main():
     with staging as tmp:
         apps = Path(tmp) / "apps" if tmp else Path(AIIDALAB_APPS).expanduser().resolve()
         support = Path(tmp) / "opt" if tmp else Path.home() / "opt"
-        install(apps, support, core, lab, args.dry_run, with_codex=args.with_codex)
+        install(
+            apps,
+            support,
+            core,
+            lab,
+            args.dry_run,
+            with_codex=args.with_codex,
+            siesta_revision=args.with_siesta,
+        )
 
 
-def install(apps, support, core, lab, dry_run, *, with_codex=False):
+def install(
+    apps, support, core, lab, dry_run, *, with_codex=False, siesta_revision=None
+):
+    if siesta_revision is not None and not re.fullmatch(
+        r"[0-9a-f]{40}", siesta_revision
+    ):
+        raise ValueError(
+            "Select a reviewed immutable SIESTA commit, not a moving branch."
+        )
     arch = platform.machine()
     action = "Planning" if dry_run else "Installing"
     print(f"{action} apps in {apps} with {sys.executable} on Linux {arch}", flush=True)
@@ -310,7 +331,12 @@ def install(apps, support, core, lab, dry_run, *, with_codex=False):
 
     checkout(support / "aiida-aiidalab-dev", "nanotech-empa/aiida-aiidalab-dev", "main")
     packages = []
-    for name, repo, branch in APPS:
+    applications = list(APPS)
+    if siesta_revision:
+        applications.append(
+            ("siesta", "nanotech-empa/aiidalab-empa-siesta", siesta_revision)
+        )
+    for name, repo, branch in applications:
         path = apps / name
         checkout(path, repo, branch)
         if name == "orca":
