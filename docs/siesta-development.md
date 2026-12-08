@@ -6,7 +6,7 @@ revision alongside the normal EMPA apps, use the notebook Python:
 
 ```bash
 python scripts/install-empa-apps.py --dry-run \
-  --with-siesta 89ee021414543d26a2b9ff89bc3ccbebeba117f3
+  --with-siesta 3fd0b357bf9fb0459e509b2d4f2bacda76b53f4a
 ```
 
 The argument must be a full 40-character commit from
