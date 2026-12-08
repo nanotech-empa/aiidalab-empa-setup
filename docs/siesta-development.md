@@ -6,7 +6,7 @@ revision alongside the normal EMPA apps, use the notebook Python:
 
 ```bash
 python scripts/install-empa-apps.py --dry-run \
-  --with-siesta 3fd0b357bf9fb0459e509b2d4f2bacda76b53f4a
+  --with-siesta ee40dd6b62c7363bd4c586e3d613b14a5c2a31ff
 ```
 
 The argument must be a full 40-character commit from
@@ -17,10 +17,8 @@ application Python environment or install scientific executables.
 
 The example pins the December 8 review snapshot of
 [the frontend PR](https://github.com/nanotech-empa/aiidalab-empa-siesta/pull/1).
-It is a preview, not a release recommendation: the
-[plugin cutoff review](https://github.com/nanotech-empa/aiida_siesta_plugin/pull/1)
-must be resolved before scientific acceptance. Select the newly reviewed commit
-if that companion PR changes.
+This revision includes the
+[ION orbital cutoff correction](https://github.com/nanotech-empa/aiida_siesta_plugin/pull/1).
 
 Once the frontend is installed, EMPA Setup recognizes its launcher and its
 `siestaApp` distribution and selects the SIESTA Code requirements from the paired
