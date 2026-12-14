@@ -19,10 +19,10 @@ def installer():
     return module
 
 
-@pytest.mark.parametrize("use_tag", [False, True])
-def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monkeypatch, use_tag):
+@pytest.mark.parametrize("ref", [None, "v0.4.0", "refs/heads/main"])
+def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monkeypatch, ref):
     upstream = tmp_path / "upstream"
-    subprocess.run(["git", "init", "-q", upstream], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", upstream], check=True)
     subprocess.run(
         ["git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org",
          "commit", "--allow-empty", "-qm", "Release"],
@@ -35,10 +35,20 @@ def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monke
     monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{upstream.as_uri()}.insteadOf")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"https://github.com/{repo}.git")
     target = tmp_path / "apps/app"
-    revision = "v0.4.0" if use_tag else commit
+    revision = ref or commit
     installer.checkout(target, repo, revision)
     installer.checkout(target, repo, revision)
     assert subprocess.check_output(["git", "-C", target, "rev-parse", "HEAD"], text=True).strip() == commit
+    if ref == "v0.4.0":
+        (upstream / "catalog").write_text("siesta")
+        subprocess.run(["git", "-C", upstream, "add", "catalog"], check=True)
+        subprocess.run(
+            ["git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+             "commit", "-qm", "Pair SIESTA catalog"],
+            check=True,
+        )
+        installer.checkout(target, repo, "refs/heads/main")
+        assert (target / "catalog").read_text() == "siesta"
 
 
 @pytest.mark.parametrize(
@@ -198,6 +208,9 @@ def test_siesta_is_an_explicit_immutable_development_selection(
         if repo == "nanotech-empa/aiidalab-empa-siesta"
     ]
     assert selected == ([(tmp_path / "apps/siesta", revision)] if revision else [])
+    setup = [ref for path, _, ref in sources if path.name == "empa-setup"]
+    stable = next(ref for name, _, ref in installer.APPS if name == "empa-setup")
+    assert setup == ["refs/heads/main" if revision else stable]
 
 
 def test_siesta_moving_revision_is_rejected_before_checkout(

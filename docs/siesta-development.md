@@ -1,33 +1,33 @@
-# SIESTA development installation
+# Optional SIESTA installation
 
-The SIESTA frontend is an explicit preview selection while its modernization
-and plugin fork are under review. To resolve a selected immutable application
-revision alongside the normal EMPA apps, use the notebook Python:
+On a fresh AiiDAlab instance, follow the [Docker prerequisites](recreate-personal-docker.md)
+and use the notebook Python with the installer from EMPA Setup's `main` branch.
+Run the following from the root of the Setup checkout.
 
 ```bash
 python scripts/install-empa-apps.py --dry-run \
-  --with-siesta ee40dd6b62c7363bd4c586e3d613b14a5c2a31ff
+  --with-siesta 08335c57ba9d51ff170a53a7922740b35c20eedb
 ```
 
-The argument must be a full 40-character commit from
-`nanotech-empa/aiidalab-empa-siesta`; moving branch names are rejected. After
-reviewing the plan, omit `--dry-run` to install. Without `--with-siesta`, the
-normal app selection is unchanged. This preview does not create an additional
-application Python environment or install scientific executables.
+Review the plan, then omit `--dry-run` to install. This bootstrap manages the
+whole EMPA app set. It requires Python 3.12 or newer, AiiDA 2.9.4 or newer
+in the 2.x series and AiiDAlab 26.9.0 or newer.
 
-The example pins the December 8 review snapshot of
-[the frontend PR](https://github.com/nanotech-empa/aiidalab-empa-siesta/pull/1).
-This revision includes the
-[ION orbital cutoff correction](https://github.com/nanotech-empa/aiida_siesta_plugin/pull/1).
+The example uses the merged [SIESTA workbench](https://github.com/nanotech-empa/aiidalab-empa-siesta/pull/1)
+and its pinned [EMPA plugin](https://github.com/nanotech-empa/aiida_siesta_plugin/pull/1).
+The app argument must be a full 40-character commit from
+`nanotech-empa/aiidalab-empa-siesta`. With this option, the installer takes
+a snapshot of EMPA Setup from `main` so the recommended catalog includes
+SIESTA. Without the option, the usual tagged Setup release and app selection
+are unchanged.
 
-Once the frontend is installed, EMPA Setup recognizes its launcher and its
-`siestaApp` distribution and selects the SIESTA Code requirements from the paired
-catalog. The SIESTA catalog branch provides native Linux ARM64 and Intel/AMD
-recipes, a shared checked MPI dependency and Sasha's Spack installation guide.
+After installation, reload the app tabs. In EMPA Setup choose
+**Recommended for this Setup**, **SIESTA** and **Localhost**. Inspect
+the plan before applying updates. This step installs or reuses the native
+executable and registers the AiiDA Code. The application and plugin use
+the notebook Python environment.
 
-During review, use the companion `feature/siesta-runtimes` catalog checkout from
-[the SIESTA catalog PR](https://github.com/nanotech-empa/aiidalab-alps-files/pull/21),
-which builds on the existing Tigu Spack deployment PR.
-The standard recommended catalog gains SIESTA when the companion change is
-merged. Cluster Code registration waits for Sasha's accepted shared installation,
-module name and executable prefix; private QA paths are not production defaults.
+The [runtime catalog](https://github.com/nanotech-empa/aiidalab-alps-files/pull/21)
+includes Linux ARM64 and Intel/AMD recipes with a checked shared MPI dependency.
+For Tigu, wait for Sasha's accepted shared installation, module name and
+executable prefix before registering the cluster Code.
