@@ -41,6 +41,34 @@ def rendered(monkeypatch, arch="aarch64", **kwargs):
     return config
 
 
+@pytest.mark.parametrize("arch", ["aarch64", "x86_64"])
+def test_siesta_selection_uses_its_native_recipe_and_shared_mpi(monkeypatch, arch):
+    config = rendered(monkeypatch, arch)
+    from empa_setup_utils.applications import codes_for_applications
+
+    selected = codes_for_applications(config, ["siesta"], ["mac-localhost"])
+    assert selected == {"local_siesta"}
+    tasks = installation_tasks(config, {"mac-localhost"}, selected)
+    assert [task["name"] for task in tasks] == ["local_siesta_runtime"]
+    code = config["codes"]["local_siesta"]
+    assert code["default_calc_job_plugin"] == "siesta.siesta"
+    assert code["filepath_executable"].endswith(f"siesta-5.4.2-{arch}/bin/siesta-empa")
+    arguments = tasks[0]["commands"][0]["arguments"]
+    assert any(f"siesta-5.4.2-linux-{arch}.json" in argument for argument in arguments)
+
+
+def test_siesta_discovery_requires_the_frontend(monkeypatch, tmp_path):
+    from empa_setup_utils.applications import discover_applications
+
+    config = rendered(monkeypatch)
+    assert "siesta" not in discover_applications(config, apps_path=tmp_path)
+    app = tmp_path / "siesta"
+    app.mkdir()
+    (app / "start.py").write_text("# frontend entry point\n")
+    (app / "setup.cfg").write_text("[metadata]\nname = siestaApp\nversion = 0.1.0a1\n")
+    assert "siesta" in discover_applications(config, apps_path=tmp_path)
+
+
 @pytest.mark.parametrize(
     "codes,expected",
     [

@@ -19,10 +19,10 @@ def installer():
     return module
 
 
-@pytest.mark.parametrize("use_tag", [False, True])
-def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monkeypatch, use_tag):
+@pytest.mark.parametrize("ref", [None, "v0.4.0", "refs/heads/main"])
+def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monkeypatch, ref):
     upstream = tmp_path / "upstream"
-    subprocess.run(["git", "init", "-q", upstream], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", upstream], check=True)
     subprocess.run(
         ["git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org",
          "commit", "--allow-empty", "-qm", "Release"],
@@ -35,10 +35,20 @@ def test_checkout_release_on_clean_install_and_repeat(installer, tmp_path, monke
     monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{upstream.as_uri()}.insteadOf")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", f"https://github.com/{repo}.git")
     target = tmp_path / "apps/app"
-    revision = "v0.4.0" if use_tag else commit
+    revision = ref or commit
     installer.checkout(target, repo, revision)
     installer.checkout(target, repo, revision)
     assert subprocess.check_output(["git", "-C", target, "rev-parse", "HEAD"], text=True).strip() == commit
+    if ref == "v0.4.0":
+        (upstream / "catalog").write_text("siesta")
+        subprocess.run(["git", "-C", upstream, "add", "catalog"], check=True)
+        subprocess.run(
+            ["git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+             "commit", "-qm", "Pair SIESTA catalog"],
+            check=True,
+        )
+        installer.checkout(target, repo, "refs/heads/main")
+        assert (target / "catalog").read_text() == "siesta"
 
 
 @pytest.mark.parametrize(
@@ -173,3 +183,48 @@ def test_existing_unusable_cli_is_preserved(installer, tmp_path, monkeypatch):
     with pytest.raises(FileExistsError, match="existing Codex path"):
         installer.install_codex(installer.codex_target("aarch64"))
     assert dest.read_text() == "existing"
+
+
+@pytest.mark.parametrize("revision", [None, "ab" * 20])
+def test_siesta_is_an_explicit_immutable_development_selection(
+    installer, tmp_path, monkeypatch, revision
+):
+    sources = []
+    monkeypatch.setattr(
+        installer, "checkout", lambda path, repo, ref: sources.append((path, repo, ref))
+    )
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: None)
+    installer.install(
+        tmp_path / "apps",
+        tmp_path / "opt",
+        "2.9.4",
+        "26.10.0",
+        True,
+        siesta_revision=revision,
+    )
+    selected = [
+        (path, ref)
+        for path, repo, ref in sources
+        if repo == "nanotech-empa/aiidalab-empa-siesta"
+    ]
+    assert selected == ([(tmp_path / "apps/siesta", revision)] if revision else [])
+    setup = [ref for path, _, ref in sources if path.name == "empa-setup"]
+    stable = next(ref for name, _, ref in installer.APPS if name == "empa-setup")
+    assert setup == ["refs/heads/main" if revision else stable]
+
+
+def test_siesta_moving_revision_is_rejected_before_checkout(
+    installer, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        installer, "checkout", lambda *a: pytest.fail("No checkout before validation")
+    )
+    with pytest.raises(ValueError, match="immutable SIESTA commit"):
+        installer.install(
+            tmp_path / "apps",
+            tmp_path / "opt",
+            "2.9.4",
+            "26.10.0",
+            True,
+            siesta_revision="newfeatures",
+        )

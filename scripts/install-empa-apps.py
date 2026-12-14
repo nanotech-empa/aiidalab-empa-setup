@@ -198,6 +198,9 @@ def install_codex(target):
 def checkout(path, repo, branch):
     url = f"https://github.com/{repo}.git"
     pinned_commit = bool(re.fullmatch(r"[0-9a-f]{40}", branch))
+    # Allow a detached Setup release to advance to the SIESTA-compatible
+    # main snapshot with the same local-change checks as a tagged update.
+    snapshot = pinned_commit or branch == "refs/heads/main"
     if path.exists():
 
         def git_output(*args):
@@ -211,10 +214,10 @@ def checkout(path, repo, branch):
             sys.exit(f"Existing directory has a different origin: {path}")
         if git_output("status", "--porcelain", "--untracked-files=no"):
             sys.exit(f"Tracked files have changes at {path}.")
-        if pinned_commit or branch.startswith("v"):
-            ref = branch if pinned_commit else f"refs/tags/{branch}"
+        if snapshot or branch.startswith("v"):
+            ref = branch if snapshot else f"refs/tags/{branch}"
             subprocess.run(["git", "-C", path, "fetch", "origin", ref], check=True)
-            expected = git_output("rev-parse", "FETCH_HEAD^{commit}")
+            expected = branch if pinned_commit else git_output("rev-parse", "FETCH_HEAD^{commit}")
             if git_output("rev-parse", "HEAD") != expected:
                 same_tree = git_output("rev-parse", "HEAD^{tree}") == git_output(
                     "rev-parse", f"{expected}^{{tree}}"
@@ -238,14 +241,15 @@ def checkout(path, repo, branch):
         subprocess.run(
             ["git", "-C", path, "merge", "--ff-only", "FETCH_HEAD"], check=True
         )
-    elif pinned_commit:
+    elif snapshot:
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=path.parent) as temp:
             source = Path(temp) / "source"
             subprocess.run(["git", "init", "-q", source], check=True)
             subprocess.run(["git", "-C", source, "remote", "add", "origin", url], check=True)
             subprocess.run(["git", "-C", source, "fetch", "--depth=1", "origin", branch], check=True)
-            subprocess.run(["git", "-C", source, "switch", "--detach", branch], check=True)
+            target = branch if pinned_commit else "FETCH_HEAD"
+            subprocess.run(["git", "-C", source, "switch", "--detach", target], check=True)
             source.rename(path)
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -271,6 +275,11 @@ def main():
         action="store_true",
         help="reuse or install the full official Codex package for optional ChatGPT sign-in",
     )
+    parser.add_argument(
+        "--with-siesta",
+        metavar="COMMIT",
+        help="include a reviewed SIESTA development revision (full 40-character commit)",
+    )
     args = parser.parse_args()
     if sys.version_info < (3, 12) or platform.system() != "Linux":
         sys.exit("Run inside the Linux AiiDAlab container with Python 3.12 or newer.")
@@ -295,10 +304,26 @@ def main():
     with staging as tmp:
         apps = Path(tmp) / "apps" if tmp else Path(AIIDALAB_APPS).expanduser().resolve()
         support = Path(tmp) / "opt" if tmp else Path.home() / "opt"
-        install(apps, support, core, lab, args.dry_run, with_codex=args.with_codex)
+        install(
+            apps,
+            support,
+            core,
+            lab,
+            args.dry_run,
+            with_codex=args.with_codex,
+            siesta_revision=args.with_siesta,
+        )
 
 
-def install(apps, support, core, lab, dry_run, *, with_codex=False):
+def install(
+    apps, support, core, lab, dry_run, *, with_codex=False, siesta_revision=None
+):
+    if siesta_revision is not None and not re.fullmatch(
+        r"[0-9a-f]{40}", siesta_revision
+    ):
+        raise ValueError(
+            "Select a reviewed immutable SIESTA commit, not a moving branch."
+        )
     arch = platform.machine()
     action = "Planning" if dry_run else "Installing"
     print(f"{action} apps in {apps} with {sys.executable} on Linux {arch}", flush=True)
@@ -310,8 +335,16 @@ def install(apps, support, core, lab, dry_run, *, with_codex=False):
 
     checkout(support / "aiida-aiidalab-dev", "nanotech-empa/aiida-aiidalab-dev", "main")
     packages = []
-    for name, repo, branch in APPS:
+    applications = list(APPS)
+    if siesta_revision:
+        applications.append(
+            ("siesta", "nanotech-empa/aiidalab-empa-siesta", siesta_revision)
+        )
+    for name, repo, branch in applications:
         path = apps / name
+        if name == "empa-setup" and siesta_revision:
+            # The stable Setup release pins a catalog without SIESTA.
+            branch = "refs/heads/main"
         checkout(path, repo, branch)
         if name == "orca":
             packages.append(str(path / "backend"))

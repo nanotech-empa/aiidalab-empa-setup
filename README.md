@@ -155,6 +155,7 @@ configuration, and reports failed mounts even for already listed uenv images.
 Remote permissions and uenv repository locations are never repaired automatically.
 
 See the [personal Docker recreation runbook](docs/recreate-personal-docker.md),
+[optional SIESTA installation](docs/siesta-development.md),
 [clean-instance acceptance plan](docs/clean-instance-acceptance.md), and the
 companion [runtime catalog and prerequisites](https://github.com/nanotech-empa/aiidalab-alps-files/blob/main/docs/runtime-installation.md).
 The selected modern quantum worker remains included for the ORCA app. Older
